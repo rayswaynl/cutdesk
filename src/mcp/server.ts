@@ -1,0 +1,143 @@
+import { readFileSync, statSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { z } from 'zod';
+import { identifier, media, Problem, stageId, stages, type Store } from '../server/db.js';
+import { applyTuner, readTuner } from '../server/tuner.js';
+import { version } from '../server/app.js';
+
+const string = {type:'string'};
+const project = {projectId:string};
+const asset = { ...project,assetId:string,stage:{type:'string',enum:stages} };
+const localFile = {type:'object',properties:{path:string,variantLabel:string,rationale:string},
+  required:['path'],additionalProperties:false};
+const tool = (name:string,description:string,properties:Record<string,unknown>,required:string[] = []) => ({
+  name:'cutdesk_'+name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},
+});
+export const tools = [
+  tool('list_assets','List assets and open note counts.',{...project,status:string,q:string}),
+  tool('submit','Submit local files as a new version. Paths are relative to the working directory.',
+    { ...asset,files:{type:'array',items:{oneOf:[string,localFile]},minItems:1,maxItems:100},
+      kind:{type:'string',enum:media.options},name:string,note:string,author:string,variant:string,rationale:string },
+    ['assetId','stage','files']),
+  tool('get_notes','Read annotations and decisions for one asset, optionally by stage.',asset,['assetId']),
+  tool('wait_verdict','Wait for the latest submitted version to receive a decision. Timeout is in seconds.',
+    {...asset,timeout:{type:'number',minimum:0,maximum:3600,default:300}},['assetId']),
+  tool('tuner_read','Read typed parameters, limits, history and the current file hash.',project),
+  tool('tuner_write','Apply values keyed by field id, using the current expectedHash.',
+    {...project,author:string,expectedHash:string,values:{type:'object',additionalProperties:{type:['boolean','number']}}},
+    ['expectedHash','values']),
+];
+const params = z.object({projectId:identifier.optional(),assetId:identifier.optional(),stage:stageId.optional()});
+const local = params.extend({
+  assetId:identifier,stage:stageId,kind:media.optional(),
+  files:z.array(z.union([z.string().min(1),z.object({
+    path:z.string().min(1),variantLabel:z.string().optional(),rationale:z.string().optional(),
+  }).strict()])).min(1).max(100),
+  name:z.string().optional(),note:z.string().optional(),author:z.string().optional(),
+  variant:z.string().optional(),rationale:z.string().optional(),
+});
+export function submitFiles(store: Store, args: unknown) {
+  const request = local.parse(args);
+  const single = request.files.length === 1 ? request : undefined;
+  const files = request.files.map(entry => {
+    const file = typeof entry === 'string' ? {path:entry} : entry;
+    const path = resolve(file.path);
+    if (!statSync(path).isFile()) throw new Problem('Expected a regular file');
+    return {name:basename(path),data:readFileSync(path),variantLabel:file.variantLabel ?? single?.variant,
+      rationale:file.rationale ?? single?.rationale};
+  });
+  const result = store.submit({...request,files})!;
+  return {projectId:store.project(request.projectId),assetId:request.assetId,stage:request.stage,...result};
+}
+export function notes(store: Store, args: unknown) {
+  const { projectId,assetId,stage } = params.parse(args);
+  const assets = assetId ? [store.detail(assetId,projectId)] : store.list(projectId).map(a => store.detail(a.id,projectId));
+  return assets.flatMap(a => (stage ? [stage] : a.stageOrder).flatMap(s => a.versions[s].map(v => ({
+    projectId:a.projectId,assetId:a.id,stage:s,version:v.version,status:v.status,locked:v.locked,
+    annotations:v.annotations,decision:v.decision,
+  }))));
+}
+export async function waitVerdict(store: Store, args: unknown, signal?: AbortSignal) {
+  const input = params.extend({assetId:identifier,timeout:z.number().min(0).max(3600).default(300)}).parse(args);
+  const asset = store.detail(input.assetId,input.projectId);
+  const stage = input.stage ?? asset.currentStage;
+  const version = asset.stages[stage]?.latestVersion;
+  if (!version) throw new Problem('No version at this stage',404);
+  const deadline = Date.now()+input.timeout*1000;
+  while (true) {
+    const current = store.detail(asset.id,asset.projectId).versions[stage].find(v => v.version === version);
+    if (current?.decision) return current.decision;
+    const remaining = deadline-Date.now();
+    if (remaining <= 0) throw new Problem('Timed out waiting for a verdict');
+    await delay(Math.min(500,remaining),undefined,{signal});
+  }
+}
+async function call(store: Store, name: string, args: Record<string,unknown>, signal: AbortSignal) {
+  const input = params.parse(args);
+  switch (name) {
+    case 'cutdesk_list_assets': {
+      const query = z.object({status:z.string().optional(),q:z.string().optional()}).parse(args);
+      return {assets:store.list(input.projectId,query.status,query.q)};
+    }
+    case 'cutdesk_submit': return submitFiles(store,args);
+    case 'cutdesk_get_notes': return notes(store,params.extend({assetId:identifier}).parse(args));
+    case 'cutdesk_wait_verdict': return waitVerdict(store,args,signal);
+    case 'cutdesk_tuner_read': return readTuner(store,input.projectId);
+    case 'cutdesk_tuner_write': return applyTuner(store,args);
+    default: throw new Problem('Unknown tool');
+  }
+}
+
+const rpcId = z.union([z.number(),z.string()]);
+const request = z.object({jsonrpc:z.literal('2.0'),id:rpcId.optional(),method:z.string(),params:z.record(z.unknown()).optional()});
+const protocols = ['2025-11-25','2025-06-18','2025-03-26','2024-11-05'];
+export function runMcp(store: Store) {
+  const pending = new Map<string | number,AbortController>();
+  const input = createInterface({input:process.stdin,crlfDelay:Infinity});
+  const send = (payload:object) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...payload})+'\n');
+  const error = (id:unknown,code:number,message:string) => send({id,error:{code,message}});
+  input.on('line',async line => {
+    let raw: unknown;
+    try { raw = JSON.parse(line); } catch { return error(null,-32700,'Parse error'); }
+    const message = request.safeParse(raw);
+    if (!message.success) return error(null,-32600,'Invalid request');
+    const {id,method,params = {}} = message.data;
+    if (id === undefined) {
+      if (method === 'notifications/cancelled') pending.get(params.requestId as string | number)?.abort();
+      return;
+    }
+    const reply = (result:object) => send({id,result});
+    switch (method) {
+      case 'initialize': {
+        const requested = String(params.protocolVersion);
+        return reply({protocolVersion:protocols.includes(requested) ? requested : protocols[0],
+          capabilities:{tools:{listChanged:false}},serverInfo:{name:'cutdesk',version}});
+      }
+      case 'ping': return reply({});
+      case 'tools/list': return reply({tools});
+      case 'tools/call': {
+        const invocation = z.object({name:z.string(),arguments:z.record(z.unknown()).default({})}).safeParse(params);
+        if (!invocation.success || !tools.some(t => t.name === invocation.data.name))
+          return error(id,-32602,'Invalid tool name or arguments');
+        const controller = new AbortController();
+        pending.set(id,controller);
+        try {
+          const result = await call(store,invocation.data.name,invocation.data.arguments,controller.signal);
+          if (!controller.signal.aborted) reply({content:[{type:'text',text:JSON.stringify(result)}]});
+        } catch (err) {
+          const text = err instanceof Problem ? err.message : err instanceof z.ZodError
+            ? err.issues[0].path.join('.')+' '+err.issues[0].message : 'Tool failed. Check local files and config.';
+          if (!controller.signal.aborted) reply({isError:true,content:[{type:'text',text}]});
+        } finally { pending.delete(id); }
+        return;
+      }
+      default: return error(id,-32601,'Method not found');
+    }
+  });
+  input.on('close',() => setImmediate(() => {
+    for (const controller of pending.values()) controller.abort();
+    store.db.close();
+  }));
+}

@@ -1,0 +1,91 @@
+/* One token sheet. Both themes define the same custom properties. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0b0f14;
+  --surface: #121821;
+  --surface-2: #19222e;
+  --surface-3: #273343;
+  --sunken: #101620;
+  --border: #232d3b;
+  --border-strong: #3a4a5e;
+  --text: #f2f5f8;
+  --text-2: #c1cbd7;
+  --muted: #9ba8b8;
+  --accent: #b7f34d;
+  --accent-hover: #ceff80;
+  --on-accent: #142008;
+  --accent-text: #b7f34d;
+  --accent-soft: #1c281f;
+  --accent-line: #68883a;
+  --sky: #38bdf8;
+  --amber: #f59e0b;
+  --rose: #f43f5e;
+  --rose-text: #ff7189;
+  --rose-soft: #2b1720;
+  --amber-soft: #2a2114;
+  --stage-1: #344859;
+  --stage-2: #192633;
+  --stage-3: #101924;
+  --stage-dot: rgb(186 207 225 / 0.25);
+  --stage-text: #dfe8f3;
+  --pin-bg: #101a25;
+  --pin-text: #e5f8ff;
+  --track: #23303e;
+  --scrim: rgb(4 7 11 / 0.66);
+  --shadow: 0 18px 50px rgb(0 0 0 / 0.5);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #eef2f5;
+  --surface: #ffffff;
+  --surface-2: #f0f4f7;
+  --surface-3: #e0e7ee;
+  --sunken: #f7f9fb;
+  --border: #d5dde6;
+  --border-strong: #a9b7c6;
+  --text: #0f1720;
+  --text-2: #334252;
+  --muted: #556577;
+  --accent: #b7f34d;
+  --accent-hover: #a6e63a;
+  --on-accent: #142008;
+  --accent-text: #3f6b00;
+  --accent-soft: #eef9d9;
+  --accent-line: #8dbb3c;
+  --sky: #0b78b5;
+  --amber: #a65f00;
+  --rose: #d11f47;
+  --rose-text: #b81a3e;
+  --rose-soft: #fdecef;
+  --amber-soft: #fdf3e0;
+  --stage-1: #ffffff;
+  --stage-2: #e3eaf0;
+  --stage-3: #d0dbe4;
+  --stage-dot: rgb(60 84 106 / 0.24);
+  --stage-text: #22313f;
+  --pin-bg: #ffffff;
+  --pin-text: #0f1720;
+  --track: #d3dce5;
+  --scrim: rgb(20 30 41 / 0.42);
+  --shadow: 0 18px 50px rgb(24 40 56 / 0.22);
+}
+
+:root {
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --mono: Consolas, 'SFMono-Regular', Menlo, monospace;
+  --r-lg: 14px;
+  --r-md: 9px;
+  --r-sm: 7px;
+  --r-xs: 5px;
+  --gap: 12px;
+  --tap: 36px;
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+  :root {
+    --tap: 44px;
+  }
+}

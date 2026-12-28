@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.cutdesk/
+.cutdesk-data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.DS_Store
+Thumbs.db
+coverage/
+proof/
+.env
+.env.*
+*.local
+CHECKPOINT.md
+SHARED_CONTRACT.md

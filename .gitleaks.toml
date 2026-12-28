@@ -1,0 +1,10 @@
+title = "Cutdesk v2 gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "cutdesk-no-absolute-home-paths"
+description = "Prevent local absolute home directories from entering the public repository"
+regex = '''(?i)([A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+)'''
+tags = ["privacy", "path"]

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay 06 — Sample Product Page (Cutdesk Overlay Demo)</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0B0F14;
+    --card: #121821;
+    --border: #232D3B;
+    --text: #F2F5F8;
+    --muted: #9BA8B8;
+    --lime: #B7F34D;
+    --sky: #38BDF8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .wrap { width: min(1040px, 92%); margin: 0 auto; padding: 36px 0 80px; }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 0; border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 800; font-size: 18px; letter-spacing: -0.02em; }
+  .pill {
+    font-size: 12px; color: var(--lime); border: 1px solid #496624;
+    background: #1b2714; padding: 4px 10px; border-radius: 999px;
+  }
+  .hero { display: grid; grid-template-columns: 1.2fr 1fr; gap: 28px; margin-top: 36px; align-items: center; }
+  h1 { font-size: clamp(32px, 4vw, 48px); line-height: 1.08; margin: 0 0 12px; letter-spacing: -0.04em; }
+  p { color: var(--muted); margin: 0 0 18px; }
+  .cta {
+    display: inline-block; background: var(--lime); color: #101908;
+    font-weight: 700; padding: 11px 20px; border-radius: 8px; text-decoration: none;
+  }
+  .spec-card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 22px;
+  }
+  .spec-row {
+    display: flex; justify-content: space-between; padding: 10px 0;
+    border-bottom: 1px solid var(--border); font-size: 14px;
+  }
+  .spec-row:last-child { border-bottom: none; }
+  .spec-row span:last-child { font-family: ui-monospace, monospace; color: var(--text); }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 36px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 18px;
+  }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .note {
+    margin-top: 28px; padding: 14px 18px; border-radius: 10px;
+    border: 1px dashed var(--sky); color: #bae6fd; background: #0e1c26; font-size: 14px;
+  }
+  @media (max-width: 720px) {
+    .hero, .cards { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">RELAY · R-06</div>
+      <span class="pill">Synthetic Demo Page</span>
+    </header>
+    <main>
+      <section class="hero">
+        <div>
+          <h1>Field-ready sound. Zero guesswork.</h1>
+          <p>Sample landing page used to demonstrate Cutdesk v2 real-tab page reviews. Click anywhere using the Cutdesk overlay button to leave anchored design or copy feedback tied directly to DOM selectors.</p>
+          <a class="cta" href="#specs">Inspect specifications</a>
+        </div>
+        <div class="spec-card" id="specs">
+          <div class="spec-row"><span>Enclosure</span><span>185 × 106 × 62 mm</span></div>
+          <div class="spec-row"><span>Tuning dial</span><span>36 mm knurled</span></div>
+          <div class="spec-row"><span>Frequency</span><span>87.5 – 108.0 MHz</span></div>
+          <div class="spec-row"><span>Fixture license</span><span>MIT / Synthetic</span></div>
+        </div>
+      </section>
+      <section class="cards">
+        <div class="card"><h3>High-contrast dial</h3><p>Designed to stay legible outdoors and on compact phone screens.</p></div>
+        <div class="card"><h3>Modular grille</h3><p>Perforated metallic mesh with snap-fit acoustic foam backing.</p></div>
+        <div class="card"><h3>Tunable chimes</h3><p>Every detent click and lock tone adjusts cleanly via JSON config.</p></div>
+      </section>
+      <div class="note">
+        <strong>Try the real-tab review workflow:</strong> toggle the Cutdesk comment overlay in the bottom-right corner, pin a comment directly on the hero headline or spec card, and watch it sync live to SQLite via SSE.
+      </div>
+    </main>
+  </div>
+</body>
+</html>

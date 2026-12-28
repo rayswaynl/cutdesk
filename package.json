@@ -1,0 +1,71 @@
+{
+  "name": "cutdesk",
+  "version": "2.0.0-alpha.1",
+  "description": "Lean, local-first review workspace for AI-agent deliveries across 3D models, video, audio, images, live config tuners, and web pages — with built-in SSE and native MCP.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rayswaynl/cutdesk.git"
+  },
+  "homepage": "https://github.com/rayswaynl/cutdesk",
+  "bugs": {
+    "url": "https://github.com/rayswaynl/cutdesk/issues"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "cutdesk": "./bin/cutdesk.js"
+  },
+  "exports": {
+    ".": "./dist/server/app.js",
+    "./shared": "./dist/shared/types.js"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "tsx watch src/cli/index.ts serve --demo",
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "start": "node bin/cutdesk.js serve --demo",
+    "mcp": "node bin/cutdesk.js mcp",
+    "fixtures": "node scripts/generate-fixtures.mjs",
+    "smoke": "node tests/smoke.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "hono": "^4.6.14",
+    "three": "^0.172.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/three": "^0.172.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  },
+  "keywords": [
+    "ai-agents",
+    "mcp",
+    "review",
+    "3d",
+    "gltf",
+    "video-review",
+    "audio-review",
+    "tuner",
+    "local-first"
+  ],
+  "files": [
+    "bin",
+    "dist",
+    "fixtures",
+    "docs",
+    "README.md",
+    "GETTING_STARTED.md",
+    "LICENSE"
+  ]
+}

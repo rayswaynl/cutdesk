@@ -1,0 +1,23 @@
+{
+  "radio": {
+    "chassisWidthMm": 185,
+    "dialRadiusMm": 18,
+    "antennaHeightMm": 64,
+    "cornerBevelMm": 6
+  },
+  "material": {
+    "shellRoughness": 0.42,
+    "dialEmission": 0.65,
+    "speakerMetalness": 0.78
+  },
+  "lighting": {
+    "keyIntensity": 2.4,
+    "rimIntensity": 1.1,
+    "ambientExposure": 0.95
+  },
+  "audio": {
+    "chimeDecaySec": 1.8,
+    "confirmPitchHz": 880,
+    "enableClickFeedback": true
+  }
+}
