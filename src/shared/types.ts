@@ -62,6 +62,7 @@ export interface FileEntry {
   height?: number;
   durationSec?: number;
   fps?: number;
+  loudness?: { status: 'measured' | 'no-track' | 'unavailable'; lufs?: number; dbtp?: number };
 }
 
 export interface Annotation {
@@ -78,6 +79,8 @@ export interface Annotation {
   y2?: number;
   point3d?: [number, number, number];
   timeSec?: number;
+  frame?: number;
+  fps?: number;
   endSec?: number;
   selector?: string;
   text: string;

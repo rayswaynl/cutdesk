@@ -96,6 +96,9 @@ node bin/cutdesk.js add ./a.png ./b.png ./c.png --asset hero --stage concept \
   --variant "Option B" --rationale "Cool technical" \
   --variant "Option C" --rationale "Compact silhouette"
 
+# Pin a frame on the latest take. Frame numbers start at zero.
+node bin/cutdesk.js pin trailer --frame 42 --note "Check the cut"
+
 # List all reviewer notes (open and resolved) as JSON
 node bin/cutdesk.js notes --asset supply-crate --json
 
@@ -136,11 +139,18 @@ MCP is the protocol coding agents use to call outside tools. Point your agent at
 }
 ```
 
+### Frame pins and loudness
+
+Shift-click the video timeline or a waveform to pin a frame. On touch, scrub to the moment and tap **Pin frame**. Press **P** to pin the playhead. Click a numbered marker or its note to jump back. Audio pins remember the selected frame grid. A drag on the waveform still selects a loop.
+
+Install FFmpeg and ffprobe on your PATH for integrated loudness (LUFS), true peak (dBTP) and video frame rates. Cutdesk measures the first audio stream on the first review and caches the result by file hash. A dash means the measurement is below the gate or undefined. Silent videos show **No audio track**. If analysis is unavailable, you can still review the file. Video uses a constant frame grid based on the average source rate, with a 24 fps fallback. Variable-rate footage can differ from that grid.
+
 Available MCP tools:
 - `cutdesk_list_assets`: list assets, their status and how many notes are open
 - `cutdesk_submit`: publish a new version from local files, with an optional `kind`, `sources` and `prompt`, and a `variantLabel` and `rationale` per file (`cutdesk_add` does the same)
 - `cutdesk_restore`: bring back the scripts of an earlier version, with `dryRun` to preview and `outMedia` to write the media too
-- `cutdesk_get_notes`: read all notes, open and resolved, with their position or time and the verdicts
+- `cutdesk_pin` adds a note at a zero-based `frame` with `assetId` and `text`. Supply `fileName` for multiple tracks and `fps` for an audio grid other than 24.
+- `cutdesk_get_notes` returns the frame, time, verdict and per-file loudness measurements.
 - `cutdesk_wait_verdict`: wait until a reviewer approves, asks for changes or rejects
 - `cutdesk_tuner_read`: read the current config values and the fingerprint of the file, which is used for conflict checks
 - `cutdesk_tuner_write`: check new values and save them in one step

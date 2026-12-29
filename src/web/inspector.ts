@@ -1,3 +1,4 @@
+import { levels, stamp } from '../shared/timing';
 import { api } from './api';
 import { toast } from './dialogs';
 import { formatBytes, h, icon, repaint, timecode, type Child } from './dom';
@@ -18,7 +19,7 @@ interface InspectorActions {
 export function coordinates(note: Pick<Annotation, 'kind'> & Partial<Annotation>): string {
   const percent = (n: number) => `${(n * 100).toFixed(1)}%`;
   const parts: string[] = [];
-  if (note.timeSec !== undefined) parts.push(timecode(note.timeSec) + (note.endSec !== undefined ? ` - ${timecode(note.endSec)}` : ''));
+  if (note.timeSec !== undefined) parts.push(stamp(note));
   if (note.point3d) parts.push(note.point3d.map((n) => n.toFixed(3)).join(', '));
   if (note.x !== undefined && note.y !== undefined) {
     parts.push(note.x2 !== undefined && note.y2 !== undefined ? `${percent(note.x)}, ${percent(note.y)} - ${percent(note.x2)}, ${percent(note.y2)}` : `${percent(note.x)}, ${percent(note.y)}`);
@@ -167,6 +168,7 @@ export function renderInspector(el: HTMLElement, picked: Selection | null, actio
       'section',
       { class: 'panel-details' },
       h('div', { class: 'panel-head' }, h('h2', null, t('panel.agentNote')), h('span', { class: 'chip' }, tag)),
+      take.file.loudness && h('span', { class: 'level-chip mono' }, levels(take.file)),
       h('p', { class: 'agent-note' }, version.note || t('panel.noAgentNote')),
       decision &&
         h(

@@ -208,9 +208,19 @@ try {
   try {
     assert.equal((await rpc('initialize',1,{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'smoke',version:'1'}})).serverInfo.name,'cutdesk');
     send('notifications/initialized');
-    assert.equal((await rpc('tools/list',2)).tools.length,10);
+    assert.equal((await rpc('tools/list',2)).tools.length,11);
     const result = await rpc('tools/call',3,{name:'cutdesk_list_assets',arguments:{projectId}});
     assert.ok(JSON.parse(result.content[0].text).assets.some(a => a.id === 'smoke'));
+    if (assets.some(a => a.id === 'relay-chime')) {
+      const pin = await rpc('tools/call',9,{name:'cutdesk_pin',arguments:{
+        projectId,assetId:'relay-chime',frame:17,fps:30,text:'Check the tail'}});
+      assert.equal(JSON.parse(pin.content[0].text).timeSec,17/30);
+      const notes = cli('notes','--data',dir,'--asset','relay-chime');
+      assert.match(notes,/F017 · 00:00.567/);
+      const html = await (await get('/api/export/relay-chime')).text();
+      assert.match(html,/F017 · 00:00.567/);
+      if (notes.includes('LUFS')) assert.match(html,/LUFS · -?[0-9.]+ dBTP/);
+    }
     const submit = (id,args) => rpc('tools/call',id,{name:'cutdesk_submit',arguments:{assetId:'choices',stage:'concept',projectRoot:dir,...args}});
     const mixed = await submit(4,{kind:'image',files:['A.png',{path:'B.png',variantLabel:'B',rationale:'two'}]});
     assert.equal(JSON.parse(mixed.content[0].text).files[1].rationale,'two');

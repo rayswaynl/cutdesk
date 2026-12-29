@@ -2854,3 +2854,21 @@ select.pill.audio-fps {
     transition-duration: 0.01ms;
   }
 }
+.level-chip {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  color: var(--accent-text);
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1340px) {
+  .wave-head { flex-wrap: wrap; gap: 4px 8px; padding-block: 4px; }
+  .wave-badges { order: 1; flex-wrap: wrap; max-width: 100%; }
+  .wave-levels { max-width: 46%; }
+}

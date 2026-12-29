@@ -42,7 +42,7 @@ const query = (params: Record<string, string | undefined>): string => {
 };
 const seg = encodeURIComponent;
 
-export interface NewAnnotation extends Partial<Pick<Annotation, 'x' | 'y' | 'x2' | 'y2' | 'point3d' | 'timeSec' | 'endSec' | 'verdict'>> {
+export interface NewAnnotation extends Partial<Pick<Annotation, 'x' | 'y' | 'x2' | 'y2' | 'point3d' | 'timeSec' | 'frame' | 'fps' | 'endSec' | 'verdict'>> {
   projectId?: string;
   assetId: string;
   stage: StageId;

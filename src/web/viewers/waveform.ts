@@ -240,7 +240,7 @@ export function drawEnvelope(g: CanvasRenderingContext2D, width: number, height:
 }
 
 export function formatFrame(timeSec: number, fps: number): string {
-  return `F${String(Math.floor(Math.max(0, timeSec) * fps + 0.01)).padStart(3, '0')}`;
+  return `F${String(Math.floor(Math.max(0, timeSec) * fps + 1e-7)).padStart(3, '0')}`;
 }
 
 /** Grid aligned to whole frames, with room for a timecode and frame number on major ticks. */

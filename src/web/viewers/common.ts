@@ -1,4 +1,5 @@
-import { clamp, h, icon, safeUrl, timecode, type Child, type IconName } from '../dom';
+import { stamp } from '../../shared/timing';
+import { clamp, h, icon, safeUrl, type Child, type IconName } from '../dom';
 import { t } from '../i18n';
 import type { Annotation, AssetDetail, AssetVersion, FileEntry, SseEvent, StageId } from '../types';
 import type { VariantAction } from '../api';
@@ -14,7 +15,7 @@ export interface NumberedNote {
 }
 
 /** `version` and `fileName` name the take that was clicked, when that can differ from the selected one. */
-export type NoteDraft = Pick<Annotation, 'kind'> & Partial<Pick<Annotation, 'x' | 'y' | 'x2' | 'y2' | 'point3d' | 'timeSec' | 'endSec' | 'version' | 'fileName'>>;
+export type NoteDraft = Pick<Annotation, 'kind'> & Partial<Pick<Annotation, 'x' | 'y' | 'x2' | 'y2' | 'point3d' | 'timeSec' | 'frame' | 'fps' | 'endSec' | 'version' | 'fileName'>>;
 
 /** Everything a viewer may read or ask for. The workspace owns all state. */
 export interface ViewerContext {
@@ -217,7 +218,7 @@ export function timeMarkers(ctx: ViewerContext, total: number, jump: (note: Anno
   return ctx.notes
     .filter(({ note }) => note.timeSec !== undefined)
     .map(({ note, number }) => {
-      const at = timecode(note.timeSec!);
+      const at = stamp(note);
       return h(
         'button',
         {

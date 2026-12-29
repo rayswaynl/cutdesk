@@ -1,4 +1,5 @@
 import type { AssetDetail } from '../shared/types.js';
+import { levels, stamp } from '../shared/timing.js';
 import { labelOf } from '../shared/variants.js';
 import { diffVersionSources } from './sources.js';
 
@@ -11,6 +12,7 @@ export function exportCard(asset: AssetDetail) {
     const d = v.decision;
     const files = v.files.map(f => `<li><strong>${escape(labelOf(f))}</strong>
       <small>${escape(f.variantLabel ? f.name : f.mimeType)} · ${escape(f.sizeBytes)} bytes
+      ${f.loudness ? ' · <strong>'+escape(levels(f))+'</strong>' : ''}
       ${f.sha256 ? ' · SHA-256 <code>'+escape(f.sha256.slice(0,12))+'</code>' : ''}
       ${f.deduped === true ? ' · <strong>deduped</strong>' : ''}</small>
       ${f.rationale ? '<p>'+escape(f.rationale)+'</p>' : ''}</li>`).join('');
@@ -25,7 +27,7 @@ export function exportCard(asset: AssetDetail) {
     }).join('');
     const restore = `cutdesk restore ${asset.id} --stage ${stage} --version v${String(v.version).padStart(3,'0')} --project ${asset.projectId}`;
     const notes = v.annotations.map(a => {
-      const anchor = a.point3d?.join(', ') ?? (a.timeSec !== undefined ? a.timeSec+' s' :
+      const anchor = a.point3d?.join(', ') ?? (a.timeSec !== undefined ? stamp(a) :
         a.selector ?? (a.x !== undefined ? [a.x,a.y].join(', ') : ''));
       return `<li><small>${escape(a.fileName)} · ${escape(a.kind)} ${escape(anchor)} · ${escape(a.author)}
         · ${a.resolved ? 'Resolved' : 'Open'} · ${escape(a.verdict)}</small><p>${escape(a.text)}</p></li>`;

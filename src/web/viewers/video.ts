@@ -1,3 +1,4 @@
+import { levels } from '../../shared/timing';
 import { clamp, cssVar, h, icon, safeUrl, timecode } from '../dom';
 import { t } from '../i18n';
 import type { Annotation } from '../types';
@@ -49,7 +50,7 @@ export function createViewer(initial: ViewerContext): Viewer {
 
   const duration = () => (Number.isFinite(main.video.duration) && main.video.duration) || ctx.take.file.durationSec || 0;
   const frameAt = (time: number, length = duration()) => {
-    const index = Math.floor(Math.max(0, time) * fps + 0.01);
+    const index = Math.floor(Math.max(0, time) * fps + 1e-7);
     return length ? Math.min(index, Math.max(0, Math.ceil(length * fps - 1e-6) - 1)) : index;
   };
   const frameNow = () => frameAt(main.video.currentTime);
@@ -59,7 +60,16 @@ export function createViewer(initial: ViewerContext): Viewer {
     return (index / fps + end) / 2;
   };
   /** Start time of the visible frame, so the readout and saved notes always name a real frame. */
-  const timeNow = () => Math.round((frameNow() / fps) * 1000) / 1000;
+  const timeNow = () => frameNow() / fps;
+  function pinFrame(time = main.video.currentTime): void {
+    if (ctx.locked || !duration()) return;
+    main.video.pause();
+    const frame = frameAt(time);
+    seek(frame / fps);
+    ctx.startNote({ kind: 'timecode', frame, fps, timeSec: frame / fps });
+  }
+  const pinButton = button(t('viewer.pinFrame'), () => pinFrame(), { icon: 'pin', title: t('viewer.pinHint'), class: 'pin-frame' });
+  const meter = h('span', { class: 'level-chip mono' });
 
   const played = h('div', { class: 'scrub-played' });
   const head = h('div', { class: 'scrub-head' });
@@ -111,7 +121,7 @@ export function createViewer(initial: ViewerContext): Viewer {
       playButton,
       button('-1f', () => step(-1), { class: 'mono', title: `${t('video.prev')} (←)` }),
       button('+1f', () => step(1), { class: 'mono', title: `${t('video.next')} (→)` }),
-      clock,
+      clock, pinButton, meter,
       h('span', { class: 'spacer' }),
       compareModes.el,
       chip,
@@ -241,7 +251,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     track.setAttribute('aria-valuemax', total.toFixed(2));
     track.setAttribute('aria-valuenow', now.toFixed(2));
     track.setAttribute('aria-valuetext', timecode(timeNow()));
-    frame.setCorner(h('span', null, t('video.frame', { n: frameNow() })), h('span', { class: 'corner-extra' }, `${fps} fps`));
+    frame.setCorner(h('span', null, t('video.frame', { n: frameNow() })), h('span', { class: 'corner-extra' }, `${Number(fps.toFixed(3))} fps`));
     const { clientWidth, clientHeight } = pins.el;
     const place = (note: { x?: number; y?: number }) => (note.x === undefined || note.y === undefined ? null : { x: note.x * clientWidth, y: note.y * clientHeight });
     for (const { note } of ctx.notes) pins.place(note.id, Math.abs((note.timeSec ?? 0) - now) <= PIN_WINDOW ? place(note) : null);
@@ -301,6 +311,9 @@ export function createViewer(initial: ViewerContext): Viewer {
 
   function sync(): void {
     fps = ctx.take.file.fps || 24;
+    pinButton.disabled = ctx.locked || !duration();
+    meter.textContent = levels(ctx.take.file);
+    meter.hidden = !meter.textContent;
     frame.setTitle(ctx);
     rival = ctx.compare && ctx.a ? (ctx.take.version.version === ctx.a.version.version ? ctx.b : ctx.a) : null;
     // A reopened comparison with the same file never fires `loadedmetadata` again.
@@ -325,8 +338,8 @@ export function createViewer(initial: ViewerContext): Viewer {
 
   function focus(note: Annotation): void {
     main.video.pause();
-    // Notes store the frame start rounded to milliseconds.
-    if (note.timeSec !== undefined) seek(note.timeSec + 0.0005);
+    if (note.frame !== undefined && note.fps) seek(note.frame / note.fps);
+    else if (note.timeSec !== undefined) seek(note.timeSec + 0.0005);
   }
 
   const showPlaying = (on: boolean) => {
@@ -373,7 +386,7 @@ export function createViewer(initial: ViewerContext): Viewer {
       kind: 'timecode',
       x: clamp((event.clientX - box.left) / box.width, 0, 1),
       y: clamp((event.clientY - box.top) / box.height, 0, 1),
-      timeSec: timeNow(),
+      timeSec: timeNow(), frame: frameNow(), fps,
     });
   });
   function scrub(event: PointerEvent, seeking: boolean): void {
@@ -398,6 +411,10 @@ export function createViewer(initial: ViewerContext): Viewer {
   track.addEventListener('pointercancel', () => { probe.hidden = true; });
   track.addEventListener('pointerup', (event) => {
     if (event.pointerType === 'touch') probe.hidden = true;
+    if (event.shiftKey && track.hasPointerCapture(event.pointerId)) {
+      const box = track.getBoundingClientRect();
+      if (box.width) pinFrame(clamp((event.clientX - box.left) / box.width, 0, 1) * duration());
+    }
   });
   const observer = new ResizeObserver(layout);
   observer.observe(main.el);
@@ -412,7 +429,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     },
     focus,
     key(event) {
-      const action = { ' ': toggle, ArrowLeft: () => step(-1), ArrowRight: () => step(1), r: () => seek(0) }[event.key];
+      const action = { p: () => pinFrame(), ' ': toggle, ArrowLeft: () => step(-1), ArrowRight: () => step(1), r: () => seek(0) }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
       action?.();
       return Boolean(action);
     },

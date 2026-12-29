@@ -74,11 +74,12 @@ export const target = z.object({
 const fraction = z.number().min(0).max(1);
 const note = z.string().trim().min(1).max(10000);
 const verdict = z.enum(['change','keep','reject']);
-const annotation = target.extend({
+export const annotation = target.extend({
   fileName: z.string(), kind: z.enum(['pin','draw','timecode','audio','point3d','page']),
   x: fraction.optional(), y: fraction.optional(), x2: fraction.optional(), y2: fraction.optional(),
   point3d: z.tuple([z.number(),z.number(),z.number()]).optional(), selector: z.string().max(2000).optional(),
   timeSec: z.number().nonnegative().optional(), endSec: z.number().nonnegative().optional(),
+  frame: z.number().int().safe().nonnegative().optional(), fps: z.number().positive().max(1000).optional(),
   author, verdict: verdict.default('change'), text: note,
 });
 const decision = target.extend({
@@ -106,6 +107,7 @@ export class Store {
     this.db = new DatabaseSync(safePath(this.root, 'cutdesk.sqlite'));
     this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
     this.db.exec(
+      'CREATE TABLE IF NOT EXISTS measurements(hash TEXT PRIMARY KEY, payload TEXT);' +
       'CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT, description TEXT, createdAt TEXT);' +
       'CREATE TABLE IF NOT EXISTS assets(projectId TEXT REFERENCES projects, id TEXT, name TEXT, kind TEXT, route TEXT, ' +
       'description TEXT, currentStage TEXT, updatedAt TEXT, PRIMARY KEY(projectId,id));' +
@@ -281,13 +283,28 @@ export class Store {
       }
     });
   }
-  annotate(input: unknown) {
+  annotate(input: unknown, measured?: FileEntry) {
     const { projectId: project, ...data } = annotation.parse(input);
     return this.atomic(() => {
       const projectId = this.project(project);
       const { id } = this.versionRow({ ...data, projectId });
-      if (!this.rows('SELECT 1 FROM files WHERE versionId=? AND name=?',id,data.fileName).length)
-        throw new Problem('File not found',404);
+      const file = this.payloads<FileEntry>('SELECT payload FROM files WHERE versionId=? AND name=?',id,data.fileName)[0];
+      if (!file) throw new Problem('File not found',404);
+      if (data.frame !== undefined || data.fps !== undefined) {
+        if (data.frame === undefined || !data.fps || !['audio','video'].includes(file.media)
+            || data.kind !== (file.media === 'audio' ? 'audio' : 'timecode'))
+          throw new Problem('A frame pin requires media, frame and fps.');
+        const rate = measured?.fps ?? file.fps;
+        if (file.media === 'video' && rate) {
+          if (Math.abs(rate - data.fps) > 0.00051) throw new Problem('Use the source video frame rate.');
+          data.fps = rate;
+        }
+        const duration = measured?.durationSec ?? file.durationSec;
+        const start = data.frame / data.fps;
+        if (!Number.isFinite(start) || (duration && start >= duration))
+          throw new Problem('Frame outside this take.');
+        data.timeSec = start;
+      }
       const item: Annotation = { ...data,id:randomUUID(),resolved:false,createdAt:now() };
       this.run('INSERT INTO annotations VALUES (?,?,?)',item.id,id,JSON.stringify(item));
       const {assetId,stage,version} = item;

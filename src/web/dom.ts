@@ -123,11 +123,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /** MM:SS.mmm */
-export function timecode(seconds: number): string {
-  const ms = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 1000));
-  const pad = (n: number, w: number) => String(n).padStart(w, '0');
-  return `${pad(Math.floor(ms / 60000), 2)}:${pad(Math.floor(ms / 1000) % 60, 2)}.${pad(ms % 1000, 3)}`;
-}
+export { timecode } from '../shared/timing';
 
 /** Replaces content but keeps keyboard focus on the element with the same data-key. */
 export function repaint(el: HTMLElement, ...children: Child[]): void {

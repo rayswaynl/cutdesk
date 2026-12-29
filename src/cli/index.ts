@@ -1,3 +1,5 @@
+import { levels, stamp } from '../shared/timing.js';
+import { measuredDetail } from '../server/measure.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +18,7 @@ const help = `Cutdesk · Local review workspace
   cutdesk restore <asset> [--stage <stage>] [--version v002|2] [--out-media <path>] [--dry-run] [--force]
   cutdesk diff <asset> [--stage <stage>] [--from v001|1] [--to v002|2] [--json]
   cutdesk stats [--json]
+  cutdesk pin <asset> --frame <n> --note <text> [--fps <rate>] [--file <name>] [--version v002] [--stage <stage>]
   cutdesk notes [--asset <id>] [--stage <stage>] [--json]
   cutdesk wait --asset <id> [--stage <stage>] [--timeout 300]
   cutdesk export <assetId> [--out review-card.html]
@@ -93,7 +96,7 @@ async function main() {
     help:{...flag,short:'h'},port:str,host:str,data:str,fixtures:str,demo:flag,open:flag,project:str,
     asset:str,stage:str,name:str,note:str,author:str,kind:str,variant:many,rationale:many,'allow-host':many,
     json:flag,timeout:str,out:str,dir:str,'agents-md':flag,source:many,prompt:str,
-    version:str,from:str,to:str,'out-media':str,'dry-run':flag,force:flag,
+    frame:str,fps:str,file:str,version:str,from:str,to:str,'out-media':str,'dry-run':flag,force:flag,
   }});
   if (v.help || !command || command === 'help') return console.log(help);
   const [major,minor] = process.versions.node.split('.').map(Number);
@@ -137,9 +140,9 @@ async function main() {
       fixtures:existsSync(resolve(fixturesPath(v.fixtures),'tuner.spec.json'))},null,2));
     return;
   }
-  if (!['add','restore','diff','stats','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
+  if (!['add','restore','diff','stats','pin','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
   const data = resolve(v.data ?? '.cutdesk');
-  if (['restore','diff','stats'].includes(command) && !existsSync(resolve(data,'cutdesk.sqlite')))
+  if (['restore','diff','stats','pin'].includes(command) && !existsSync(resolve(data,'cutdesk.sqlite')))
     throw Error('Cutdesk store not found. Check the project directory or --data.');
   if (command === 'stats') {
     if (files.length) throw Error('cutdesk stats takes no positional arguments.');
@@ -163,7 +166,7 @@ async function main() {
     return;
   }
   const {openStore} = await import('../server/seed.js');
-  const {runMcp,notes,submitFiles,waitVerdict,diffSources,versionNumber} = await import('../mcp/server.js');
+  const {runMcp,notes,pin,submitFiles,waitVerdict,diffSources,versionNumber} = await import('../mcp/server.js');
   const store = openStore(command === 'restore' || command === 'diff' ? {dataDir:v.data} : opts);
   if (command === 'mcp') return runMcp(store);
   const args = {projectId:v.project,assetId:v.asset,stage:v.stage};
@@ -202,12 +205,20 @@ async function main() {
         }
         break;
       }
+      case 'pin': {
+        if (files.length !== 1 || !v.frame?.trim()) throw Error('Provide one asset id and --frame.');
+        const result = await pin(store,{...args,assetId:files[0],fileName:v.file,frame:Number(v.frame),
+          fps:v.fps === undefined ? undefined : Number(v.fps),version:v.version,text:v.note,author:v.author});
+        console.log(v.json ? JSON.stringify(result) : stamp(result)+' · '+result.text);
+        break;
+      }
       case 'notes': {
-        const items = notes(store,args);
+        const items = await notes(store,args);
         if (v.json) console.log(JSON.stringify(items,null,2));
         else for (const item of items) {
           console.log(item.assetId+' / '+item.stage+' v'+item.version+' · '+item.status);
-          for (const a of item.annotations) console.log('  '+(a.resolved ? '[x]' : '[ ]')+' '+a.author+' · '+a.text);
+          for (const f of item.files) console.log('  '+f.name+' · '+levels(f));
+          for (const a of item.annotations) console.log('  '+(a.resolved ? '[x]' : '[ ]')+' '+(a.timeSec === undefined ? '' : stamp(a)+' · ')+a.author+' · '+a.text);
           if (item.decision) console.log('  '+item.decision.status+' · '+item.decision.summary);
         }
         break;
@@ -217,7 +228,7 @@ async function main() {
         if (!files[0]) throw Error('Provide an asset id.');
         const {exportCard} = await import('../server/export.js');
         const out = resolve(v.out ?? 'review-card.html');
-        writeFileSync(out,exportCard(store.detail(files[0],v.project)));
+        writeFileSync(out,exportCard(await measuredDetail(store,files[0],v.project)));
         console.log('Exported '+out);
         break;
       }

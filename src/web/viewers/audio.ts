@@ -1,3 +1,4 @@
+import { levels } from '../../shared/timing';
 import { clamp, cssVar, h, icon, safeUrl, timecode } from '../dom';
 import { t } from '../i18n';
 import type { Annotation } from '../types';
@@ -128,10 +129,21 @@ export function createViewer(initial: ViewerContext): Viewer {
     },
     { icon: 'close', iconOnly: true },
   );
+  function pinFrame(time = position(), take = ctx.take): void {
+    if (!ready || take.version.locked) return;
+    if (playing) pause();
+    const decoded = lanes.find(l => l.take === take)?.clip?.duration ?? total();
+    const length = Math.min(decoded, take.file.durationSec ?? decoded);
+    if (!length) return;
+    const frame = clamp(Math.floor(time * fps + 1e-7), 0, Math.max(0, Math.ceil(length * fps - 1e-6) - 1));
+    region = null;
+    seek(frame / fps);
+    ctx.startNote({ kind: 'audio', frame, fps, timeSec: frame / fps, version: take.version.version, fileName: take.file.name });
+  }
   const noteButton = button(
     t('audio.noteAt', { t: timecode(0) }),
-    () => ctx.startNote(region ? { kind: 'audio', timeSec: round(region[0]), endSec: round(region[1]) } : { kind: 'audio', timeSec: round(position()) }),
-    { icon: 'note' },
+    () => region ? ctx.startNote({ kind: 'audio', timeSec: round(region[0]), endSec: round(region[1]) }) : pinFrame(),
+    { icon: 'pin', class: 'pin-frame', title: t('viewer.pinHint') },
   );
   const noteLabel = noteButton.querySelector('span')!;
   const meterPeak = h('i', { class: 'meter-peak' });
@@ -321,7 +333,7 @@ export function createViewer(initial: ViewerContext): Viewer {
   function draw(): void {
     const now = position();
     clock.textContent = `${timecode(now)} · ${formatFrame(now, fps)}`;
-    noteLabel.textContent = region ? t('audio.noteLoop') : t('audio.noteAt', { t: timecode(now) });
+    noteLabel.textContent = region ? t('audio.noteLoop') : t('viewer.pinFrame');
     measure();
     // Page only when playback crosses an edge. A manual pan can inspect another
     // part of the track without snapping straight back on the next animation frame.
@@ -470,7 +482,10 @@ export function createViewer(initial: ViewerContext): Viewer {
         looping = true;
         offset = region[0];
         if (playing) void play();
-      } else if (event.type === 'pointerup') seek(timeAt(event));
+      } else if (event.type === 'pointerup') {
+        if (event.shiftKey) pinFrame(timeAt(event), lane.take ?? ctx.take);
+        else seek(timeAt(event));
+      }
       sync();
     };
     canvas.addEventListener('pointerup', finish);
@@ -573,6 +588,7 @@ export function createViewer(initial: ViewerContext): Viewer {
       }
       lane.levels.textContent = clip ? `${t('audio.peak')} ${dbText(db(clip.peak))} · ${t('audio.rms')} ${dbText(db(clip.rms))}` : '';
       lane.badges.replaceChildren();
+      if (take?.file.loudness) lane.badges.append(h('span', { class: 'level-chip mono' }, levels(take.file)));
       if (clip?.spikes.length) {
         const tone = clip.spikes.some(hit => hit.kind === 'clip') ? 'danger' : 'warn';
         const count = clip.spikes.length;
@@ -595,6 +611,13 @@ export function createViewer(initial: ViewerContext): Viewer {
 
   function focus(note: Annotation): void {
     if (note.timeSec === undefined) return;
+    if (playing) pause();
+    if (note.fps) {
+      fps = note.fps;
+      if (!Array.from(frameGrid.options).some(option => option.value === String(fps)))
+        frameGrid.add(new Option(`${Number(fps.toFixed(3))} fps`, String(fps)));
+      frameGrid.value = String(fps);
+    }
     region = note.endSec !== undefined && note.endSec > note.timeSec ? [note.timeSec, note.endSec] : null;
     seek(note.timeSec);
     sync();
@@ -617,7 +640,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     },
     focus,
     key(event) {
-      const action = { ' ': toggle, ArrowLeft: () => step(-1), ArrowRight: () => step(1), r: () => seek(0) }[event.key];
+      const action = { p: () => pinFrame(), ' ': toggle, ArrowLeft: () => step(-1), ArrowRight: () => step(1), r: () => seek(0) }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
       action?.();
       return Boolean(action);
     },

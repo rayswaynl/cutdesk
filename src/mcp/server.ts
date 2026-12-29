@@ -7,6 +7,7 @@ import { identifier, media, Problem, stageId, stages, type Store } from '../serv
 import { applyTuner, readTuner } from '../server/tuner.js';
 import { version } from '../server/app.js';
 import { diffVersionSources, readSourceSnapshots, restoreVersion, SECRET_FILE_RE } from '../server/sources.js';
+import { measuredDetail, measureFile } from '../server/measure.js';
 import { casStats } from '../server/cas.js';
 
 const string = {type:'string'};
@@ -31,7 +32,10 @@ export const tools = [
   tool('diff','Compare source snapshots. Defaults to the previous and latest versions at the current stage.',
     {...asset,from:revision,to:revision},['assetId']),
   tool('stats','Report store-wide CAS file counts, bytes saved and restore backup count.',{}),
-  tool('get_notes','Read annotations and decisions for one asset, optionally by stage.',asset,['assetId']),
+  tool('pin','Pin a zero-based frame on a video or audio file. Audio defaults to 24 fps.',
+    {...asset,version:revision,fileName:string,frame:{type:'integer',minimum:0},fps:{type:'number',exclusiveMinimum:0,maximum:1000},
+      text:string,author:string},['assetId','frame','text']),
+  tool('get_notes','Read measurements, annotations and decisions for one asset, optionally by stage.',asset,['assetId']),
   tool('wait_verdict','Wait for the latest submitted version to receive a decision. Timeout is in seconds.',
     {...asset,timeout:{type:'number',minimum:0,maximum:3600,default:300}},['assetId']),
   tool('tuner_read','Read typed parameters, limits, history and the current file hash.',project),
@@ -91,11 +95,36 @@ export function submitFiles(store: Store, args: unknown, opts: { confine?: boole
   const result = store.submit({...request,files,sources})!;
   return {projectId:store.project(request.projectId),assetId:request.assetId,stage:request.stage,...result};
 }
-export function notes(store: Store, args: unknown) {
+export async function pin(store: Store, args: unknown) {
+  const input = params.extend({
+    assetId:identifier, version:versionNumber.optional(), fileName:z.string().optional(),
+    frame:z.number().int().safe().nonnegative(), fps:z.number().positive().max(1000).optional(),
+    text:z.string(), author:z.string().optional(),
+  }).strict().parse(args);
+  const asset = store.detail(input.assetId,input.projectId);
+  const stage = input.stage ?? asset.currentStage;
+  const versions = asset.versions[stage];
+  const round = input.version ? versions.find(v => v.version === input.version) : versions.at(-1);
+  if (!round) throw new Problem('Version not found',404);
+  const choices = round.files.filter(f => ['audio','video'].includes(f.media) && (!input.fileName || f.name === input.fileName));
+  if (choices.length !== 1) throw new Problem('Specify one audio or video file by name.');
+  const file = choices[0];
+  await measureFile(store,asset.projectId,asset.id,stage,round.version,file);
+  const fps = (file.media === 'video' && file.fps) || input.fps || 24;
+  if (input.fps && Math.abs(fps - input.fps) > 0.00051) throw new Problem('Use the source video frame rate.');
+  if (file.durationSec && input.frame / fps >= file.durationSec) throw new Problem('Frame outside this take.');
+  return store.annotate({...input,projectId:asset.projectId,stage,version:round.version,fileName:file.name,
+    kind:file.media === 'audio' ? 'audio' : 'timecode',fps},file);
+}
+
+export async function notes(store: Store, args: unknown) {
   const { projectId,assetId,stage } = params.parse(args);
-  const assets = assetId ? [store.detail(assetId,projectId)] : store.list(projectId).map(a => store.detail(a.id,projectId));
+  const assets = [];
+  for (const id of assetId ? [assetId] : store.list(projectId).map(a => a.id))
+    assets.push(await measuredDetail(store,id,projectId,stage));
   return assets.flatMap(a => (stage ? [stage] : a.stageOrder).flatMap(s => a.versions[s].map(v => ({
     projectId:a.projectId,assetId:a.id,stage:s,version:v.version,status:v.status,locked:v.locked,
+    files:v.files.filter(f => f.loudness).map(({name,loudness,fps,durationSec}) => ({name,loudness,fps,durationSec})),
     annotations:v.annotations,decision:v.decision,
   }))));
 }
@@ -134,6 +163,7 @@ async function call(store: Store, name: string, args: Record<string,unknown>, si
     case 'cutdesk_stats':
       z.object({}).strict().parse(args);
       return casStats(store);
+    case 'cutdesk_pin': return pin(store,args);
     case 'cutdesk_get_notes': return notes(store,params.extend({assetId:identifier}).parse(args));
     case 'cutdesk_wait_verdict': return waitVerdict(store,args,signal);
     case 'cutdesk_tuner_read': return readTuner(store,input.projectId);

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, extname, relative, resolve, sep } from 'node:path';
 import { Problem, safePath, type Store } from './db.js';
 
@@ -89,8 +89,16 @@ export function putBlob(root: string, data: Buffer, fileName: string) {
     try { writeFileSync(fd,data); } finally { closeSync(fd); }
     try { linkSync(temp,absPath); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return reuse();
-      throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') return reuse();
+      // Some removable Windows volumes report EISDIR for unsupported hard links.
+      // Keep exclusive creation under the same SQLite writer lock on these volumes.
+      if (!['EISDIR','ENOSYS','ENOTSUP','EPERM','EXDEV'].includes(code ?? '')) throw error;
+      try { copyFileSync(temp,absPath,constants.COPYFILE_EXCL); }
+      catch (copyError) {
+        if ((copyError as NodeJS.ErrnoException).code === 'EEXIST') return reuse();
+        throw copyError;
+      }
     }
     return {sha256,relPath,absPath,deduped:false,created:true};
   } finally { unlinkSync(temp); }

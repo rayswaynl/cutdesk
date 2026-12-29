@@ -6,15 +6,16 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { format, Problem, safePath, stageId, submission, target, type Store } from './db.js';
+import { annotation, format, Problem, safePath, stageId, submission, target, type Store } from './db.js';
 import { verifyBlob } from './cas.js';
 import { EventHub } from './events.js';
+import { measuredDetail, measureFile } from './measure.js';
 import { exportCard } from './export.js';
 import { overlayCss, overlayScript } from './overlay.js';
 import { fixturesPath, openStore, PKG_ROOT, type StoreOptions } from './seed.js';
 import { applyTuner, readTuner } from './tuner.js';
 
-export const version = '2.2.0-alpha.1';
+export const version = '2.4.0-alpha.1';
 const versionQuery = z.string().regex(/^v?\d+$/).transform(s => Number(s.replace(/^v/,'')))
   .pipe(z.number().int().positive().safe()).optional();
 export interface ServerOptions extends StoreOptions { port?: number; host?: string; allowHosts?: string[] }
@@ -142,7 +143,7 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
   app.get('/api/health',c => c.json({ok:true,version,uptimeSec:Math.floor(process.uptime()),db:'sqlite-wal',demoMode}));
   app.get('/api/projects',c => c.json({projects:store.projects()}));
   app.get('/api/assets',c => c.json({assets:store.list(c.req.query('project'),c.req.query('status'),c.req.query('q'))}));
-  app.get('/api/assets/:id',c => c.json(store.detail(c.req.param('id'),c.req.query('project'))));
+  app.get('/api/assets/:id',async c => c.json(await measuredDetail(store,c.req.param('id'),c.req.query('project'))));
   app.get('/api/assets/:id/diff',c => c.json({diffs:store.sourceDiff(c.req.param('id'),c.req.query('project'),
     stageId.optional().parse(c.req.query('stage')),versionQuery.parse(c.req.query('version')),versionQuery.parse(c.req.query('from')))}));
   app.post('/api/assets/:id/versions',async c => {
@@ -150,7 +151,15 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
     const added = store.submit(data)!;
     return c.json({assetId:data.assetId,projectId:store.project(data.projectId),stage:data.stage,...added},201);
   });
-  app.post('/api/annotations',async c => c.json({annotation:store.annotate(await c.req.json())},201));
+  app.post('/api/annotations',async c => {
+    const body = annotation.parse(await c.req.json());
+    if (body.frame === undefined) return c.json({annotation:store.annotate(body)},201);
+    const asset = store.detail(body.assetId,body.projectId);
+    const file = asset.versions[body.stage].find(v => v.version === body.version)?.files.find(f => f.name === body.fileName);
+    if (!file || !['audio','video'].includes(file.media)) throw new Problem('Expected audio or video.');
+    await measureFile(store,asset.projectId,asset.id,body.stage,body.version,file);
+    return c.json({annotation:store.annotate(body,file)},201);
+  });
   app.patch('/api/annotations/:id',async c => {
     const patch = z.record(z.unknown()).parse(await c.req.json());
     return c.json({annotation:store.editAnnotation(c.req.param('id'),patch)});
@@ -187,7 +196,7 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
     const comment = store.resolveComment(c.req.param('id'),await c.req.json(),remoteOrigin(c));
     return c.json({comment});
   });
-  app.get('/api/export/:assetId',c => c.html(exportCard(store.detail(c.req.param('assetId'),c.req.query('project')))));
+  app.get('/api/export/:assetId',async c => c.html(exportCard(await measuredDetail(store,c.req.param('assetId'),c.req.query('project')))));
   app.get('/api/events',c => events.connect(c));
   app.all('/api/*',c => c.json({error:'Unknown endpoint'},404));
   app.get('/media/*',c => {
