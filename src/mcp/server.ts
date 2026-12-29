@@ -1,11 +1,12 @@
-import { readFileSync, statSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { identifier, media, Problem, stageId, stages, type Store } from '../server/db.js';
 import { applyTuner, readTuner } from '../server/tuner.js';
 import { version } from '../server/app.js';
+import { readSourceSnapshots, restoreVersion, SECRET_FILE_RE } from '../server/sources.js';
 
 const string = {type:'string'};
 const project = {projectId:string};
@@ -17,10 +18,14 @@ const tool = (name:string,description:string,properties:Record<string,unknown>,r
 });
 export const tools = [
   tool('list_assets','List assets and open note counts.',{...project,status:string,q:string}),
-  tool('submit','Submit local files as a new version. Paths are relative to the working directory.',
+  ...['submit','add'].map(name => tool(name,'Submit local files and optional source snapshots relative to projectRoot (default working directory).',
     { ...asset,files:{type:'array',items:{oneOf:[string,localFile]},minItems:1,maxItems:100},
+      projectRoot:string,sources:{type:'array',items:string,maxItems:20},prompt:{type:'string',maxLength:10000},
       kind:{type:'string',enum:media.options},name:string,note:string,author:string,variant:string,rationale:string },
-    ['assetId','stage','files']),
+    ['assetId','stage','files'])),
+  tool('restore','Restore project sources and optionally export media. Use dryRun to preview, force to back up and replace dirty files.',
+    {...asset,version:{type:'integer',minimum:1},projectRoot:string,outMedia:string,dryRun:{type:'boolean'},force:{type:'boolean'}},
+    ['assetId']),
   tool('get_notes','Read annotations and decisions for one asset, optionally by stage.',asset,['assetId']),
   tool('wait_verdict','Wait for the latest submitted version to receive a decision. Timeout is in seconds.',
     {...asset,timeout:{type:'number',minimum:0,maximum:3600,default:300}},['assetId']),
@@ -32,23 +37,37 @@ export const tools = [
 const params = z.object({projectId:identifier.optional(),assetId:identifier.optional(),stage:stageId.optional()});
 const local = params.extend({
   assetId:identifier,stage:stageId,kind:media.optional(),
+  projectRoot:z.string().min(1).optional(),sources:z.array(z.string().min(1)).max(20).optional(),
+  prompt:z.string().max(10000).optional(),
   files:z.array(z.union([z.string().min(1),z.object({
     path:z.string().min(1),variantLabel:z.string().optional(),rationale:z.string().optional(),
   }).strict()])).min(1).max(100),
   name:z.string().optional(),note:z.string().optional(),author:z.string().optional(),
   variant:z.string().optional(),rationale:z.string().optional(),
 });
-export function submitFiles(store: Store, args: unknown) {
+export function submitFiles(store: Store, args: unknown, opts: { confine?: boolean } = {}) {
   const request = local.parse(args);
+  const root = realpathSync(request.projectRoot ?? process.cwd());
+  const sources = request.sources && readSourceSnapshots(request.sources,root);
   const single = request.files.length === 1 ? request : undefined;
   const files = request.files.map(entry => {
     const file = typeof entry === 'string' ? {path:entry} : entry;
-    const path = resolve(file.path);
-    if (!statSync(path).isFile()) throw new Problem('Expected a regular file');
-    return {name:basename(path),data:readFileSync(path),variantLabel:file.variantLabel ?? single?.variant,
+    if (opts.confine && (file.path.split(/[\\/]/).includes('..') || isAbsolute(file.path)))
+      throw new Problem('File path must be relative to projectRoot',403);
+    const path = resolve(root,file.path);
+    const stat = lstatSync(path,{throwIfNoEntry:false});
+    if (!stat?.isFile()) throw new Problem('Expected a regular file',403);
+    const real = realpathSync(path);
+    if (opts.confine) {
+      const rel = relative(root,real);
+      if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..'+sep))
+        throw new Problem('File escapes projectRoot',403);
+    }
+    if (SECRET_FILE_RE.test(basename(real))) throw new Problem('Refused sensitive file',403);
+    return {name:basename(path),data:readFileSync(real),variantLabel:file.variantLabel ?? single?.variant,
       rationale:file.rationale ?? single?.rationale};
   });
-  const result = store.submit({...request,files})!;
+  const result = store.submit({...request,files,sources})!;
   return {projectId:store.project(request.projectId),assetId:request.assetId,stage:request.stage,...result};
 }
 export function notes(store: Store, args: unknown) {
@@ -81,7 +100,12 @@ async function call(store: Store, name: string, args: Record<string,unknown>, si
       const query = z.object({status:z.string().optional(),q:z.string().optional()}).parse(args);
       return {assets:store.list(input.projectId,query.status,query.q)};
     }
-    case 'cutdesk_submit': return submitFiles(store,args);
+    case 'cutdesk_add':
+    case 'cutdesk_submit': return submitFiles(store,args,{confine:true});
+    case 'cutdesk_restore': return restoreVersion(store,params.extend({
+      assetId:identifier,version:z.number().int().positive().safe().optional(),projectRoot:z.string().min(1).optional(),
+      outMedia:z.string().min(1).optional(),dryRun:z.boolean().optional(),force:z.boolean().optional(),
+    }).strict().parse(args));
     case 'cutdesk_get_notes': return notes(store,params.extend({assetId:identifier}).parse(args));
     case 'cutdesk_wait_verdict': return waitVerdict(store,args,signal);
     case 'cutdesk_tuner_read': return readTuner(store,input.projectId);

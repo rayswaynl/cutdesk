@@ -1,11 +1,13 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, unlinkSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { labelOf, variantLabelLimit } from '../shared/variants.js';
 import type { Annotation, AssetDetail, AssetSummary, AssetVersion, Decision, FileEntry,
-  MediaKind, PageComment, Project, SseEvent, StageId } from '../shared/types.js';
+  MediaKind, PageComment, Project, SourceDiff, SseEvent, StageId } from '../shared/types.js';
+import { getBlobPath, putBlob } from './cas.js';
+import { checkedSource, diffVersionSources } from './sources.js';
 
 export const stages = ['brief', 'concept', 'model', 'look', 'in_engine', 'final'] as const;
 export const stageId = z.enum(stages);
@@ -13,16 +15,20 @@ export const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/);
 export const author = z.string().trim().min(1).max(100).default('Reviewer');
 export const now = () => new Date().toISOString();
 export class Problem extends Error {
-  constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 413 = 400) { super(message); }
+  constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 413 | 500 = 400) { super(message); }
+}
+
+export function checkSegment(name: string) {
+  if (!name || name.length > 240 || name.includes('..') || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(name)
+      || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) throw new Problem('Invalid path', 403);
 }
 
 export function safePath(root: string, ...segments: string[]) {
   let path = root;
   for (const name of segments) {
-    if (!name || name.length > 240 || name.includes('..') || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(name)
-        || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) throw new Problem('Invalid path', 403);
+    checkSegment(name);
     path = resolve(path, name);
-    if (!path.startsWith(root + sep) || lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+    if (!path.startsWith(root.endsWith(sep) ? root : root + sep) || lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
       throw new Problem('Unsafe path', 403);
   }
   return path;
@@ -50,11 +56,16 @@ export const upload = z.object({
   width: z.number().positive().optional(), height: z.number().positive().optional(),
   fps: z.number().positive().optional(), durationSec: z.number().positive().optional(),
 });
+const sourceEntrySchema = z.object({
+  path:z.string(), content:z.string(), sha256:z.string().optional(), sizeBytes:z.number().optional(),
+}).transform(entry => checkedSource(entry));
 export const submission = z.object({
   projectId: identifier.optional(), assetId: identifier, stage: stageId, name: z.string().trim().min(1).max(200).optional(),
   kind: media.optional(), route: z.enum(['asset','video','audio','web','tuner','variants']).optional(),
   description: z.string().max(5000).optional(), author: author.default('Agent'), note: z.string().max(10000).default(''),
   meta: z.record(z.union([z.string(),z.number().finite(),z.boolean()])).optional(),
+  prompt: z.string().max(10000).optional(),
+  sources: z.array(sourceEntrySchema).max(20).optional(),
   files: z.array(upload).min(1).max(100),
 });
 export const target = z.object({
@@ -196,10 +207,30 @@ export class Store {
       versions[row.stage].push(this.version(row));
     return { ...this.summary(asset), description: asset.description, stageOrder: [...stages], versions };
   }
+  resolveMediaFile(projectId: string, assetId: string, stage: StageId, version: number, fileName: string) {
+    const file = this.payloads<FileEntry>(
+      'SELECT f.payload FROM files f JOIN versions v ON v.id=f.versionId ' +
+      'WHERE v.projectId=? AND v.assetId=? AND v.stage=? AND v.version=? AND f.name=?',
+      projectId,assetId,stage,version,fileName)[0];
+    if (!file) throw new Problem('Media not found',404);
+    const path = file.sha256 !== undefined ? getBlobPath(this.root,file.sha256,fileName)
+      : safePath(this.root,'media',projectId,assetId,stage,'v'+String(version).padStart(3,'0'),fileName);
+    return {path,sha256:file.sha256};
+  }
+  sourceDiff(assetId: string, projectId?: string, stage?: StageId, version?: number, fromVersion?: number): SourceDiff[] {
+    const asset = this.detail(assetId,projectId);
+    const versions = asset.versions[stage ?? asset.currentStage];
+    const target = version ?? versions.at(-1)?.version;
+    if (!target) throw new Problem('Version not found',404);
+    return diffVersionSources(versions,target,fromVersion);
+  }
   submit(input: z.input<typeof submission>, seedVersion?: number) {
     const body = submission.parse(input);
-    const { assetId, stage, note, author, meta, files } = body;
-    const created: string[] = [];
+    const { assetId, stage, note, author, meta, files, prompt, sources } = body;
+    if (sources && new Set(sources.map(s => s.path.toLowerCase())).size !== sources.length)
+      throw new Problem('Duplicate source path',409);
+    const created: ReturnType<typeof putBlob>[] = [];
+    let versionId: number | bigint;
     return this.atomic(() => {
       const projectId = this.project(body.projectId);
       this.addProject(projectId);
@@ -226,33 +257,28 @@ export class Store {
         'currentStage=excluded.currentStage, updatedAt=excluded.updatedAt',
         projectId, assetId, body.name ?? assetId, kind, route, body.description ?? '', stage, createdAt, body.name ?? null);
       const parts = ['media',projectId,assetId,stage,'v' + String(version).padStart(3,'0')];
-      const dir = safePath(this.root,...parts);
       const paths = files.map(f => safePath(this.root,...parts,f.name));
       if (new Set(paths.map(p => p.toLowerCase())).size !== files.length)
         throw new Problem('Duplicate file name',409);
-      // A crash rolls SQLite back but can leave files behind. Only retry unclaimed
-      // paths while holding the writer lock, including on case-insensitive disks.
-      if (existsSync(dir)) {
-        if (this.rows('SELECT 1 FROM versions WHERE projectId=? COLLATE NOCASE AND assetId=? COLLATE NOCASE AND stage=? AND version=?',
-          projectId,assetId,stage,version).length) throw new Problem('Version directory already in use',409);
-        for (const path of paths) if (lstatSync(path,{throwIfNoEntry:false})?.isFile()) unlinkSync(path);
-      } else mkdirSync(dir, { recursive: true });
-      const versionId = this.run('INSERT INTO versions(projectId,assetId,stage,version,status,payload) VALUES (?,?,?,?,?,?)',
-        projectId,assetId,stage,version,'in_review',JSON.stringify({ note,author,createdAt,meta,kind,route })).lastInsertRowid;
+      versionId = this.run('INSERT INTO versions(projectId,assetId,stage,version,status,payload) VALUES (?,?,?,?,?,?)',
+        projectId,assetId,stage,version,'in_review',JSON.stringify({ note,author,createdAt,meta,kind,route,prompt,sources })).lastInsertRowid;
       for (const [i,{ data, name, ...attrs }] of files.entries()) {
-        const path = paths[i];
-        const fd = openSync(path,'wx');
-        created.push(path);
-        try { writeFileSync(fd,data); } finally { closeSync(fd); }
+        const blob = putBlob(this.root,data,name);
+        if (blob.created) created.push(blob);
         const [inferred,mimeType] = format(name);
         const file: FileEntry = { name, ...attrs, media:attrs.media ?? (i === 0 ? kind : inferred), mimeType, sizeBytes: data.length,
-          url: '/' + [...parts,name].map(encodeURIComponent).join('/') };
+          sha256:blob.sha256,deduped:blob.deduped,url: '/' + [...parts,name].map(encodeURIComponent).join('/') };
         this.run('INSERT INTO files VALUES (?,?,?)', versionId,name,JSON.stringify(file));
       }
       this.event({ type:'asset.updated', projectId,assetId,stage,version });
       return this.version(this.rows<VersionRow>('SELECT * FROM versions WHERE id=?', versionId)[0]);
     },() => {
-      for (const path of created) unlinkSync(path);
+      // The writer lock still covers this check. Ignore only rows about to roll back.
+      for (const blob of created) {
+        const refs = this.rows("SELECT 1 FROM files WHERE versionId<>? AND json_extract(payload,'$.sha256')=? LIMIT 1",
+          versionId,blob.sha256);
+        if (!refs.length) unlinkSync(blob.absPath);
+      }
     });
   }
   annotate(input: unknown) {

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,7 +13,7 @@ catch (error) {
   execFileSync(process.execPath,[...process.execArgv,'--experimental-sqlite',...process.argv.slice(1)],{stdio:'inherit'});
   process.exit(0);
 }
-const { startServer } = await import('../dist/server/app.js');
+const { startServer, createApp } = await import('../dist/server/app.js');
 
 const dir = mkdtempSync(resolve('.cutdesk-smoke-'));
 const server = startServer({ port:0,dataDir:dir,demo:true,allowHosts:['review.test'] });
@@ -24,7 +25,7 @@ const sample = {stage:'look',files:[{name:'sample.wav',base64:Buffer.from('RIFFd
 let count = 0;
 const pass = name => console.log('ok '+(++count)+' - '+name);
 const cli = (...args) => execFileSync(process.execPath,[...process.execArgv,resolve('bin/cutdesk.js'),...args],
-  {cwd:dir,encoding:'utf8',timeout:6000,windowsHide:true});
+  {cwd:dir,encoding:'utf8',timeout:6000,windowsHide:true,stdio:'pipe'});
 try {
   await once(server,'listening');
   const base = 'http://127.0.0.1:'+server.address().port;
@@ -95,10 +96,12 @@ try {
   form.set('stage','look');
   form.append('files',new Blob(['Revision']),'sample.wav');
   const retry = join(dir,'media',projectId,'smoke','look','v002');
-  mkdirSync(retry);
+  mkdirSync(retry,{recursive:true});
   writeFileSync(join(retry,'sample.wav'),'incomplete');
-  assert.equal((await api(submitPath,form)).version,2);
-  assert.equal(readFileSync(join(retry,'sample.wav'),'utf8'),'Revision');
+  const revision = await api(submitPath,form);
+  assert.equal(revision.version,2);
+  assert.equal(await (await get(revision.files[0].url)).text(),'Revision');
+  assert.equal(readFileSync(join(retry,'sample.wav'),'utf8'),'incomplete');
   const versions = (await api(assetPath)).versions.look;
   assert.equal(versions[0].decision.id,approval.decision.id);
   assert.equal(versions[1].locked,false);
@@ -201,14 +204,26 @@ try {
   try {
     assert.equal((await rpc('initialize',1,{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'smoke',version:'1'}})).serverInfo.name,'cutdesk');
     send('notifications/initialized');
-    assert.equal((await rpc('tools/list',2)).tools.length,6);
+    assert.equal((await rpc('tools/list',2)).tools.length,8);
     const result = await rpc('tools/call',3,{name:'cutdesk_list_assets',arguments:{projectId}});
     assert.ok(JSON.parse(result.content[0].text).assets.some(a => a.id === 'smoke'));
-    const submit = (id,args) => rpc('tools/call',id,{name:'cutdesk_submit',arguments:{assetId:'choices',stage:'concept',...args}});
-    const mixed = await submit(4,{kind:'image',files:[choices[0],{path:choices[1],variantLabel:'B',rationale:'two'}]});
+    const submit = (id,args) => rpc('tools/call',id,{name:'cutdesk_submit',arguments:{assetId:'choices',stage:'concept',projectRoot:dir,...args}});
+    const mixed = await submit(4,{kind:'image',files:['A.png',{path:'B.png',variantLabel:'B',rationale:'two'}]});
     assert.equal(JSON.parse(mixed.content[0].text).files[1].rationale,'two');
-    const legacy = await submit(5,{files:[choices[2]],variant:'C',rationale:'three'});
+    const legacy = await submit(5,{files:['C.png'],variant:'C',rationale:'three'});
     assert.equal(JSON.parse(legacy.content[0].text).files[0].variantLabel,'C');
+    send('tools/call',8,{name:'cutdesk_submit',arguments:{assetId:'escape',stage:'concept',projectRoot:dir,files:['../escape.png']}});
+    const escaped = JSON.parse((await lines.next()).value);
+    assert.equal(escaped.id,8);
+    assert.equal(escaped.result.isError,true);
+    const alias = await rpc('tools/call',6,{name:'cutdesk_add',arguments:{assetId:'alias',stage:'look',
+      projectRoot:dir,files:['A.png'],sources:['review.txt'],prompt:'Review'}});
+    assert.equal(JSON.parse(alias.content[0].text).sources[0].path,'review.txt');
+    // Refusing writes directly into store.root protects AGENT_WORKFLOW.md & tuner files.
+    send('tools/call',7,{name:'cutdesk_restore',arguments:{assetId:'alias',projectRoot:dir,dryRun:true}});
+    const blocked = JSON.parse((await lines.next()).value);
+    assert.equal(blocked.id,7);
+    assert.equal(blocked.result.isError,true);
   } finally {
     const exited = child.exitCode === null && child.signalCode === null ? once(child,'exit') : undefined;
     child.stdin.end();
@@ -216,7 +231,100 @@ try {
     clearTimeout(timeout);
   }
   pass('MCP initialize, list and both submit formats');
-  console.log(count+'/8 passed');
+  const dataDir = join(dir,'.cutdesk'), agents = join(dir,'AGENTS.md');
+  writeFileSync(agents,'Keep this.\r\n');
+  cli('init','--dir',dir);
+  assert.equal(readFileSync(agents,'utf8'),'Keep this.\r\n');
+  const init = JSON.parse(cli('init','--dir',dir,'--agents-md'));
+  assert.deepEqual(init.mcpServers.cutdesk,{command:'cutdesk',args:['mcp','--data',dataDir]});
+  for (const name of ['cas','cutdesk.sqlite','AGENT_WORKFLOW.md']) assert.ok(existsSync(join(dataDir,name)));
+  const marked = readFileSync(agents,'utf8')+'Keep this too.';
+  assert.match(marked,/^Keep this\.\r\n<!-- cutdesk:begin -->[\s\S]+<!-- cutdesk:end -->/);
+  writeFileSync(agents,marked);
+  cli('init','--dir',dir,'--agents-md');
+  assert.equal(readFileSync(agents,'utf8'),marked);
+  pass('init creates a store, workflow and MCP config and preserves surrounding AGENTS.md content');
+
+  const script = join(dir,'src','build.py'), original = 'scale = 1\n', edited = 'scale = 2\n';
+  mkdirSync(join(dir,'src'));
+  const add = () => JSON.parse(cli('add','A.png','--asset','crate','--stage','look',
+    '--source','src/build.py','--prompt','Paint the crate'));
+  writeFileSync(script,original);
+  const v1 = add();
+  writeFileSync(script,edited);
+  const v2 = add();
+  const db = openStore({dataDir});
+  try {
+    const app = createApp(db);
+    const digest = createHash('sha256').update('sample').digest('hex');
+    const blobs = () => readdirSync(join(dataDir,'cas'),{recursive:true,withFileTypes:true}).filter(e => e.isFile());
+    assert.equal(blobs().length,1);
+    assert.equal(v1.files[0].sha256,digest);
+    assert.equal(v2.files[0].sha256,digest);
+    assert.equal(v2.files[0].deduped,true);
+    assert.equal(existsSync(join(dataDir,'media')),false);
+    const response = await app.request(v2.files[0].url+'?verify=1');
+    assert.equal(response.headers.get('x-cutdesk-sha256'),digest);
+    assert.equal(response.headers.get('etag'),'"'+digest+'"');
+    assert.equal(await response.text(),'sample');
+    const old = join(dataDir,'media','default','crate','look','v001');
+    mkdirSync(old,{recursive:true});
+    writeFileSync(join(old,'A.png'),'sample');
+    db.run("UPDATE files SET payload=json_remove(payload,'$.sha256','$.deduped') WHERE versionId=1");
+    const legacy = await app.request(v1.files[0].url);
+    assert.equal(legacy.status,200);
+    assert.equal(await legacy.text(),'sample');
+    const blob = db.resolveMediaFile('default','crate','look',2,'A.png').path;
+    writeFileSync(blob,'broken');
+    assert.equal((await app.request(v2.files[0].url+'?verify=1')).status,500);
+    assert.throws(() => db.submit({assetId:'crate',stage:'look',files:[
+      {name:'new.png',data:Buffer.from('new')},{name:'A.png',data:Buffer.from('sample')},
+    ]}),e => e.status === 500);
+    assert.equal(db.detail('crate').latestVersion,2);
+    assert.equal(blobs().length,1);
+    assert.equal(readFileSync(blob,'utf8'),'broken');
+    writeFileSync(blob,'sample');
+    pass('CAS deduplicates identical media, serves verified bytes and reads legacy media');
+
+    assert.equal(db.detail('crate').versions.look[1].prompt,'Paint the crate');
+    const {diffs} = await (await app.request('/api/assets/crate/diff?stage=look&version=2')).json();
+    assert.equal(diffs[0].fromVersion,1);
+    assert.equal(diffs[0].status,'modified');
+    assert.deepEqual(diffs[0].lines,[{kind:'del',text:'scale = 1'},{kind:'add',text:'scale = 2'}]);
+    const token = 'sk-proj-'+'x'.repeat(21);
+    for (const source of [{path:'.env',content:''},{path:'src/build.py',content:token}]) {
+      const refused = await app.request('/api/assets/crate/versions',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...sample,sources:[source]})});
+      assert.equal(refused.status,403);
+      assert.ok(!(await refused.text()).includes(token));
+    }
+    writeFileSync(script,token);
+    assert.throws(add,error => error.status === 1 && /potential secret/.test(error.stderr) && !error.stderr.includes(token));
+    pass('source and prompt snapshots, previous-version diff and secret refusal');
+
+    writeFileSync(script,original);
+    const copy = join(dir,'copy.png');
+    writeFileSync(copy,'old media');
+    const restore = (...args) => JSON.parse(cli('restore','crate','--version','v002','--out-media',copy,...args));
+    const dry = restore('--dry-run');
+    assert.equal(dry.restoredSources[0].status,'dirty');
+    assert.equal(dry.restoredSources[0].diffSummary,'+1/-1 lines');
+    assert.equal(dry.restoredMedia[0].status,'would_restore');
+    assert.throws(restore,error => error.status === 1 && /--force/.test(error.stderr) && /copy\.png/.test(error.stderr));
+    assert.equal(readFileSync(script,'utf8'),original);
+    assert.equal(readFileSync(copy,'utf8'),'old media');
+    assert.ok(!existsSync(join(dataDir,'backups')));
+    const restored = restore('--force');
+    assert.equal(restored.restoredSources[0].status,'backed_up');
+    assert.equal(readFileSync(join(restored.backupDir,'src','build.py'),'utf8'),original);
+    assert.equal(readFileSync(join(restored.backupDir,'media','copy.png'),'utf8'),'old media');
+    assert.equal(readFileSync(script,'utf8'),edited);
+    assert.ok(restored.restoredMedia[0].verified);
+    assert.equal(createHash('sha256').update(readFileSync(copy)).digest('hex'),digest);
+    assert.equal(restore().restoredSources[0].status,'unchanged');
+    pass('restore previews dirty files, refuses silent writes and backs up sources and media before replacing them');
+  } finally { db.db.close(); }
+  console.log(count+'/12 passed');
 } finally {
   server.events.close();
   server.closeAllConnections();

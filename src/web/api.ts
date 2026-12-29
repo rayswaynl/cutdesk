@@ -1,4 +1,4 @@
-import type { Annotation, AssetDetail, AssetSummary, Decision, Project, SseEvent, StageId, TunerState } from './types';
+import type { Annotation, AssetDetail, AssetSummary, Decision, Project, SourceDiff, SseEvent, StageId, TunerState } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -67,6 +67,16 @@ export const api = {
   projects: () => request<{ projects: Project[] }>('/api/projects').then((r) => r.projects),
   assets: (project?: string) => request<{ assets: AssetSummary[] }>(`/api/assets${query({ project })}`).then((r) => r.assets),
   asset: (id: string, project?: string) => request<AssetDetail>(`/api/assets/${seg(id)}${query({ project })}`),
+  /** Attached scripts compared with the previous version, or with `from` when given. */
+  sourceDiff: (id: string, params: { project?: string; stage: StageId; version: number; from?: number }) =>
+    request<{ diffs: SourceDiff[] }>(
+      `/api/assets/${seg(id)}/diff${query({
+        project: params.project,
+        stage: params.stage,
+        version: String(params.version),
+        from: params.from !== undefined ? String(params.from) : undefined,
+      })}`,
+    ).then((r) => r.diffs),
   annotate: (body: NewAnnotation) => request<{ annotation: Annotation }>('/api/annotations', 'POST', body).then((r) => r.annotation),
   patchAnnotation: (id: string, body: Partial<Pick<Annotation, 'resolved' | 'text' | 'verdict'>>) =>
     request<{ annotation: Annotation }>(`/api/annotations/${seg(id)}`, 'PATCH', body).then((r) => r.annotation),

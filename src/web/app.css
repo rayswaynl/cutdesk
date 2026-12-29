@@ -1942,6 +1942,168 @@ select.pill.audio-fps {
   text-align: right;
   overflow-wrap: anywhere;
 }
+.sha-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 6px;
+}
+.sha-badge {
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
+}
+.dedupe-pill {
+  padding: 0 7px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: 600 12px/1.6 var(--font);
+}
+.prompt-box,
+.source-section,
+.restore-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 16px;
+}
+.prompt-label,
+.source-section h3,
+.restore-row h3 {
+  color: var(--muted);
+  font: 600 13px/1.4 var(--font);
+}
+.prompt-box {
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+}
+.prompt-box p {
+  max-height: 220px;
+  overflow-y: auto;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.source-list {
+  display: grid;
+  gap: 6px;
+}
+.source-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  font-size: 12.5px;
+}
+.source-path {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.source-meta {
+  color: var(--muted);
+}
+.source-diff {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+}
+.diff-message {
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.diff-message.is-error {
+  color: var(--rose-text);
+}
+.diff-file + .diff-file {
+  border-top: 1px solid var(--border);
+}
+.diff-file-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.diff-status {
+  flex: none;
+  color: var(--muted);
+  font-weight: 600;
+}
+.diff-status[data-status='added'] {
+  color: var(--accent-text);
+}
+.diff-status[data-status='modified'] {
+  color: var(--amber);
+}
+.diff-status[data-status='removed'] {
+  color: var(--rose-text);
+}
+/* Long lines scroll in here. The column grows with the longest line, so row colors span it. */
+.diff-code {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  max-height: 340px;
+  padding-block: 6px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.55;
+  scrollbar-width: thin;
+}
+.diff-code:focus-visible {
+  outline-offset: -2px;
+}
+.diff-line {
+  min-height: 1.55em;
+  padding-inline: 10px;
+  white-space: pre;
+}
+.diff-line.is-add {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.diff-line.is-del {
+  background: var(--rose-soft);
+  color: var(--rose-text);
+}
+.diff-line.is-ctx {
+  color: var(--text-2);
+}
+.restore-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.restore-row h3 {
+  grid-column: 1 / -1;
+}
+.restore-cmd {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.restore-copy {
+  align-self: stretch;
+}
 .verdict-card {
   display: grid;
   gap: 4px;

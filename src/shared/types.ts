@@ -9,12 +9,53 @@ export interface Project {
   createdAt: string;
 }
 
+export interface SourceEntry {
+  path: string;
+  sha256: string;
+  sizeBytes: number;
+  content: string;
+}
+
+export interface SourceDiff {
+  path: string;
+  fromVersion?: number;
+  toVersion: number;
+  status: 'added' | 'modified' | 'removed' | 'unchanged';
+  sha256?: string;
+  fromSha256?: string;
+  lines: Array<{ kind: 'context' | 'add' | 'del'; text: string }>;
+}
+
+export interface RestoreResult {
+  assetId: string;
+  projectId: string;
+  stage: StageId;
+  version: number;
+  dryRun: boolean;
+  backupDir?: string;
+  restoredSources: Array<{
+    path: string;
+    sha256: string;
+    status: 'restored' | 'unchanged' | 'would_restore' | 'backed_up' | 'dirty';
+    diffSummary?: string;
+  }>;
+  restoredMedia: Array<{
+    name: string;
+    sha256?: string;
+    outPath?: string;
+    verified: boolean;
+    status: 'restored' | 'would_restore' | 'skipped';
+  }>;
+}
+
 export interface FileEntry {
   name: string;
   media: MediaKind;
   url: string;         // /media/<projectId>/<assetId>/<stage>/v<NNN>/<name>
   sizeBytes: number;
   mimeType: string;
+  sha256?: string;
+  deduped?: boolean;
   variantLabel?: string; // e.g. "Safety Orange", "Signal Sky", "Field Lime"
   rationale?: string;    // 1-line rationale shown on 3-variant chooser
   width?: number;
@@ -67,6 +108,8 @@ export interface AssetVersion {
   author: string;
   createdAt: string;
   files: FileEntry[];
+  prompt?: string;
+  sources?: SourceEntry[];
   status: ReviewStatus;
   locked: boolean;
   decision?: Decision;

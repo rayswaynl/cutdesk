@@ -6,14 +6,17 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { format, Problem, safePath, submission, target, type Store } from './db.js';
+import { format, Problem, safePath, stageId, submission, target, type Store } from './db.js';
+import { verifyBlob } from './cas.js';
 import { EventHub } from './events.js';
 import { exportCard } from './export.js';
 import { overlayCss, overlayScript } from './overlay.js';
 import { fixturesPath, openStore, PKG_ROOT, type StoreOptions } from './seed.js';
 import { applyTuner, readTuner } from './tuner.js';
 
-export const version = '2.0.0-alpha.1';
+export const version = '2.2.0-alpha.1';
+const versionQuery = z.string().regex(/^v?\d+$/).transform(s => Number(s.replace(/^v/,'')))
+  .pipe(z.number().int().positive().safe()).optional();
 export interface ServerOptions extends StoreOptions { port?: number; host?: string; allowHosts?: string[] }
 
 const inline = z.object({
@@ -34,6 +37,7 @@ async function parseUpload(c: Context) {
         variantLabel:form.getAll('variantLabel')[i] ?? form.getAll('variant')[i],rationale:form.getAll('rationale')[i] });
     }
     return submission.parse({ ...fields,assetId,projectId:fields.projectId ?? fields.project,
+      sources:typeof fields.sources === 'string' ? JSON.parse(fields.sources) : undefined,
       meta:typeof fields.meta === 'string' ? JSON.parse(fields.meta) : undefined,files });
   }
   const body = z.object({ files:z.array(inline) }).passthrough().parse(await c.req.json());
@@ -139,6 +143,8 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
   app.get('/api/projects',c => c.json({projects:store.projects()}));
   app.get('/api/assets',c => c.json({assets:store.list(c.req.query('project'),c.req.query('status'),c.req.query('q'))}));
   app.get('/api/assets/:id',c => c.json(store.detail(c.req.param('id'),c.req.query('project'))));
+  app.get('/api/assets/:id/diff',c => c.json({diffs:store.sourceDiff(c.req.param('id'),c.req.query('project'),
+    stageId.optional().parse(c.req.query('stage')),versionQuery.parse(c.req.query('version')),versionQuery.parse(c.req.query('from')))}));
   app.post('/api/assets/:id/versions',async c => {
     const data = await parseUpload(c);
     const added = store.submit(data)!;
@@ -187,7 +193,18 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
   app.get('/media/*',c => {
     const segments = parts(c.req.path.slice(1));
     if (segments.length !== 6 || !/^v\d{3,}$/.test(segments[4])) return c.notFound();
-    return sendFile(c,safePath(store.root,...segments),true);
+    const [,project,asset,stage,version,name] = segments;
+    const parsed = stageId.safeParse(stage);
+    const number = Number(version.slice(1));
+    if (!parsed.success || !Number.isSafeInteger(number)) return c.notFound();
+    const file = store.resolveMediaFile(project,asset,parsed.data,number,name);
+    if (!statSync(file.path,{throwIfNoEntry:false})?.isFile()) return c.notFound();
+    if (file.sha256) {
+      if (c.req.query('verify') === '1' && !verifyBlob(file.path,file.sha256)) throw new Problem('Corrupt media blob',500);
+      c.header('ETag','"'+file.sha256+'"');
+      c.header('X-Cutdesk-SHA256',file.sha256);
+    }
+    return sendFile(c,file.path,true);
   });
   app.get('/overlay/page-comments.js',c => c.body(overlayScript,200,{'Content-Type':'text/javascript; charset=utf-8'}));
   app.get('/overlay/page-comments.css',c => c.body(overlayCss,200,{'Content-Type':'text/css; charset=utf-8'}));

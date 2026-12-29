@@ -20,7 +20,13 @@ npm start
 Then open `http://127.0.0.1:4780`. `npm start` passes `--demo`, so you start in the bundled **Field Studio** project. It has two 3D models, a video, a render, three paint schemes, a sound and a config file to try.
 
 ### Clean workspace for your own project
-Leave out `--demo` to start with an empty workspace:
+One command sets up a workspace and adds review instructions for your agent to `AGENTS.md`:
+
+```bash
+node bin/cutdesk.js init --agents-md
+```
+
+Then start the server. Leave out `--demo` to keep the workspace empty:
 
 ```bash
 node bin/cutdesk.js serve --data ./.cutdesk --port 4780
@@ -90,6 +96,35 @@ When you catch yourself saying *"slightly brighter"* or *"a bit faster"*, add th
 ### Step 4 · Lock approved versions
 An approved version can't be changed anymore. If you approved `v002` and the agent submits another fix, Cutdesk saves it as `v003`.
 
+### Keep the script and prompt with each version
+A model or render often comes from a script, and the script is where the next fix happens. Submit them together:
+
+```bash
+node bin/cutdesk.js add ./dist/crate.glb --asset supply-crate --stage model \
+  --source ./build_crate.py --prompt "Weathered supply crate with metal corners"
+```
+
+Run this from your project folder, because `--source` only accepts text files inside the current folder. Repeat `--source` if more than one script was involved. In the review drawer, open **Details** to read the prompt and see the attached scripts. **Show diff** marks the lines that were added or removed since the previous version, which helps you find the edit behind a visual change.
+
+Cutdesk saves scripts and prompts as readable text. Don't attach files that contain passwords or keys.
+
+### Go back to an earlier version
+Select the version you want in the browser, open **Details** and copy its restore command. Run it from the project folder you submitted from. Add `--dry-run` first if you want to see what would change:
+
+```bash
+node bin/cutdesk.js restore supply-crate --stage model --version v001 --dry-run
+```
+
+Without `--dry-run`, Cutdesk puts the attached scripts back. What happens next depends on your files:
+
+- **A script on disk differs from that version:** Cutdesk stops and names the file, and nothing is overwritten. Add `--force` to continue. It then saves the current file in `.cutdesk/backups/` before replacing it.
+- **You also want the model, image or sound:** add `--out-media ./dist/crate.glb` with the place to write it. Without that option only the scripts are restored.
+
+The versions in your review history stay as they are.
+
+### Why repeated files don't fill your disk
+Cutdesk recognizes a file by its contents, even when it has a new name (the file type has to be the same). If you submit ten versions and one texture never changes, that texture is stored once and all ten versions use it. The drawer marks such a file as **deduped**. This happens by itself; there is nothing to turn on.
+
 ---
 
 ## 4. AI & MCP Integration Tips
@@ -114,6 +149,7 @@ Instructions you can give your agent:
 2. *"Read every unresolved annotation (`cutdesk_get_notes`). Keep every pin marked `keep` unchanged."*
 3. *"Submit fixes as a new version; never overwrite approved work."*
 4. *"Expose any tunable numbers in a `tuner.spec.json` file instead of hardcoding guesses."*
+5. *"When a script made the file, include it in `sources` and add the `prompt` when you call `cutdesk_submit`."*
 
 ---
 

@@ -8,6 +8,10 @@ export const QUICK_START = ['npm install', 'npm run build', 'npx cutdesk serve -
 const BIN = '/path/to/cutdesk/bin/cutdesk.js';
 const DATA = '/path/to/cutdesk/.cutdesk';
 
+const INIT = `node ${BIN} init --agents-md`;
+const ADD = `node ${BIN} add ./crate.glb --asset supply-crate --stage model --source ./build_crate.py --prompt "Weathered supply crate"`;
+const RESTORE = `node ${BIN} restore supply-crate --stage model --version v001`;
+
 type Client = 'claude' | 'codex' | 'gemini';
 const CLIENTS: Record<Client, { label: string; file: string; snippet: string }> = {
   claude: { label: 'Claude', file: 'Terminal', snippet: `claude mcp add cutdesk -- node ${BIN} mcp --data ${DATA}` },
@@ -79,6 +83,7 @@ export function openOnboarding(): void {
       h('h3', null, t('start.s3')),
       h('ol', { class: 'workflow' }, WORKFLOW.map(([name, title, body]) => h('li', null, icon(name), h('div', null, h('strong', null, t(title)), h('p', null, t(body)))))),
     ),
+    h('section', null, h('h3', null, t('start.s4')), h('p', null, t('start.s4body')), codeBlock(INIT), h('p', null, t('start.s4add')), codeBlock(ADD), h('p', null, t('start.s4restore')), codeBlock(RESTORE)),
     h(
       'section',
       null,

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isBuiltin } from 'node:module';
@@ -7,10 +8,12 @@ import { z } from 'zod';
 
 const help = `Cutdesk · Local review workspace
 
+  cutdesk init [--dir .] [--agents-md]
   cutdesk serve [--port 4780] [--host 127.0.0.1] [--allow-host <hostname>] [--demo] [--open]
   cutdesk add <files...> --asset <id> --stage <stage> [--name <name>]
               [--note <text>] [--author <name>] [--variant <label>] [--rationale <text>]
-              [--kind <model|video|audio|image|web|tuner|doc>]
+              [--kind <model|video|audio|image|web|tuner|doc>] [--source <path>]... [--prompt <text>]
+  cutdesk restore <asset> [--stage <stage>] [--version v002|2] [--out-media <path>] [--dry-run] [--force]
   cutdesk notes [--asset <id>] [--stage <stage>] [--json]
   cutdesk wait --asset <id> [--stage <stage>] [--timeout 300]
   cutdesk export <assetId> [--out review-card.html]
@@ -20,6 +23,7 @@ const help = `Cutdesk · Local review workspace
   Stages    brief, concept, model, look, in_engine, final
   Options   --data .cutdesk   --fixtures fixtures   --project <id>   --help
   Repeat --variant and --rationale in file order. Repeat --allow-host or separate hosts with commas.
+  Restore defaults to the current stage and latest version. --force backs up changed files first.
   Supplied paths are relative to the current working directory. Timeouts use seconds.`;
 
 function openBrowser(url: string) {
@@ -29,13 +33,64 @@ function openBrowser(url: string) {
   child.on('error',() => console.error('Open the displayed address manually.'));
   child.unref();
 }
+const workflow = [
+  '# Cutdesk workflow for Claude, Codex, Gemini and MCP agents',
+  '',
+  'Run commands from the project root. Keep secrets out of sources and prompts.',
+  '1. Submit each revision with the same asset ID and stage. Repeat --source for each script.',
+  '   cutdesk add render.png --asset crate --stage look --source build.py --prompt "Weathered crate"',
+  '2. Wait for feedback with cutdesk wait --asset crate --stage look and follow the review notes.',
+  '3. Preview recovery with cutdesk restore crate --stage look --version v001 --dry-run.',
+  '   Remove --dry-run to restore sources. Add --out-media render.png to export the media.',
+  '   Use --force only after checking changes. Originals are saved under .cutdesk/backups/.',
+  '',
+].join('\n');
+
+function writeText(path: string, text: string) {
+  if (existsSync(path) && readFileSync(path,'utf8') === text) return;
+  const temp = path+'.'+randomUUID()+'.tmp';
+  writeFileSync(temp,text,{flag:'wx'});
+  renameSync(temp,path);
+}
+
+async function init(dir: string, includeAgents: boolean) {
+  const {safePath} = await import('../server/db.js');
+  const {openStore} = await import('../server/seed.js');
+  mkdirSync(dir,{recursive:true});
+  const root = realpathSync(dir);
+  const dataDir = safePath(root,'.cutdesk');
+  const store = openStore({dataDir});
+  store.db.close();
+  mkdirSync(safePath(dataDir,'cas'),{recursive:true});
+  const guide = safePath(dataDir,'AGENT_WORKFLOW.md');
+  writeText(guide,workflow);
+  if (includeAgents) {
+    const path = safePath(root,'AGENTS.md');
+    const original = existsSync(path) ? readFileSync(path,'utf8') : '';
+    const begin = '<!-- cutdesk:begin -->', end = '<!-- cutdesk:end -->';
+    const i = original.indexOf(begin), j = original.indexOf(end);
+    const nl = original.includes('\r\n') ? '\r\n' : '\n';
+    const block = [begin,'Read .cutdesk/AGENT_WORKFLOW.md for submission, review and restore commands.',end].join(nl);
+    if (i === -1 && j === -1) {
+      writeText(path,original+(original && !original.endsWith('\n') ? nl : '')+block+nl);
+    } else {
+      if (i === -1 || j < i || original.lastIndexOf(begin) !== i || original.lastIndexOf(end) !== j)
+        throw Error('Ambiguous Cutdesk markers. AGENTS.md left unchanged.');
+      writeText(path,original.slice(0,i)+block+original.slice(j+end.length));
+    }
+  }
+  console.log(JSON.stringify({dataDir,workflow:guide,agentsMd:includeAgents,
+    mcpServers:{cutdesk:{command:'cutdesk',args:['mcp','--data',dataDir]}}},null,2));
+}
+
 async function main() {
   const str = {type:'string'} as const, flag = {type:'boolean'} as const;
   const many = {...str,multiple:true} as const;
   const { positionals:[command,...files],values:v } = parseArgs({allowPositionals:true,options:{
     help:{...flag,short:'h'},port:str,host:str,data:str,fixtures:str,demo:flag,open:flag,project:str,
     asset:str,stage:str,name:str,note:str,author:str,kind:str,variant:many,rationale:many,'allow-host':many,
-    json:flag,timeout:str,out:str,
+    json:flag,timeout:str,out:str,dir:str,'agents-md':flag,source:many,prompt:str,
+    version:str,'out-media':str,'dry-run':flag,force:flag,
   }});
   if (v.help || !command || command === 'help') return console.log(help);
   const [major,minor] = process.versions.node.split('.').map(Number);
@@ -46,6 +101,10 @@ async function main() {
     return;
   }
   const opts = {dataDir:v.data,fixturesDir:v.fixtures,demo:v.demo};
+  if (command === 'init') {
+    if (v.data !== undefined) throw Error('cutdesk init always creates <dir>/.cutdesk; omit --data.');
+    return init(v.dir ?? '.',v['agents-md'] ?? false);
+  }
   if (command === 'serve') {
     const { startServer } = await import('../server/app.js');
     const host = (v.host ?? '127.0.0.1').replace(/^\[([a-fA-F0-9:]+)\]$/,'$1');
@@ -75,10 +134,12 @@ async function main() {
       fixtures:existsSync(resolve(fixturesPath(v.fixtures),'tuner.spec.json'))},null,2));
     return;
   }
-  if (!['add','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
+  if (!['add','restore','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
   const {openStore} = await import('../server/seed.js');
   const {runMcp,notes,submitFiles,waitVerdict} = await import('../mcp/server.js');
-  const store = openStore(opts);
+  if (command === 'restore' && !existsSync(resolve(v.data ?? '.cutdesk','cutdesk.sqlite')))
+    throw Error('Cutdesk store not found. Check the project directory or --data.');
+  const store = openStore(command === 'restore' ? {dataDir:v.data} : opts);
   if (command === 'mcp') return runMcp(store);
   const args = {projectId:v.project,assetId:v.asset,stage:v.stage};
   try {
@@ -87,8 +148,20 @@ async function main() {
         if ((v.variant?.length ?? 0) > files.length || (v.rationale?.length ?? 0) > files.length)
           throw Error('Provide at most one variant and one rationale per file.');
         const entries = files.map((path,i) => ({path,variantLabel:v.variant?.[i],rationale:v.rationale?.[i]}));
-        const added = submitFiles(store,{...args,files:entries,name:v.name,note:v.note,author:v.author,kind:v.kind});
+        const added = submitFiles(store,{...args,files:entries,name:v.name,note:v.note,author:v.author,kind:v.kind,
+          sources:v.source,prompt:v.prompt});
         console.log(JSON.stringify(added));
+        break;
+      }
+      case 'restore': {
+        if (files.length !== 1) throw Error('Provide one asset id.');
+        const {stageId} = await import('../server/db.js');
+        const {restoreVersion} = await import('../server/sources.js');
+        const version = z.string().regex(/^v?\d+$/).transform(s => Number(s.replace(/^v/,'')))
+          .pipe(z.number().int().positive().safe()).optional().parse(v.version);
+        const result = restoreVersion(store,{projectId:v.project,assetId:files[0],stage:stageId.optional().parse(v.stage),
+          version,outMedia:v['out-media'],dryRun:v['dry-run'],force:v.force});
+        console.log(JSON.stringify(result,null,2));
         break;
       }
       case 'notes': {

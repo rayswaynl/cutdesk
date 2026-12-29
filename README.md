@@ -10,6 +10,8 @@ Cutdesk is for solo founders and small game or 3D teams who are tired of describ
 - **Live updates:** new versions and notes appear in the browser by themselves, also when they come from the command line or an agent. A local SQLite index keeps track of everything.
 - **Works with your agent:** connect Claude, Codex, Gemini or any other MCP client to `cutdesk mcp`
 - **Approved means locked:** an approved version can't be overwritten. The next revision becomes a new version (`v001 → v002`).
+- **See what produced a file:** attach the script and the prompt when you submit. The review drawer shows which script lines changed since the previous version.
+- **Go back safely:** `cutdesk restore` brings back the scripts of an earlier version. It stops if you changed them since, and with `--force` it makes a backup before overwriting.
 - **Yours to keep:** no cloud account, no keys to set up, MIT licensed
 
 > **New here?** [GETTING_STARTED.md](./GETTING_STARTED.md) walks you through setup, a review routine that works well with agents, and connecting your own config file. You can also click **Get started** in the Cutdesk top bar.
@@ -71,11 +73,22 @@ Open `http://127.0.0.1:4780` in your browser. `npm start` passes `--demo`, which
 Without `--demo`, Cutdesk starts empty, in a project called `default`:
 
 ```bash
+# Set up a workspace and add review instructions for your agent to AGENTS.md
+node bin/cutdesk.js init --agents-md
+
 # Start a clean workspace in ./.cutdesk
 node bin/cutdesk.js serve --data ./.cutdesk
 
 # Submit a delivery from disk (supports --kind, repeatable --variant / --rationale, --author)
 node bin/cutdesk.js add ./dist/crate_v2.glb --asset supply-crate --stage model --kind model --note "Tightened bevels"
+
+# Submit a delivery together with the script and prompt that made it
+node bin/cutdesk.js add ./dist/crate_v3.glb --asset supply-crate --stage model \
+  --source ./build_crate.py --prompt "Weathered supply crate with metal corners"
+
+# Preview a restore, then bring back the script and the model
+node bin/cutdesk.js restore supply-crate --stage model --version v001 --dry-run
+node bin/cutdesk.js restore supply-crate --stage model --version v001 --out-media ./dist/crate_v1.glb
 
 # Submit 3 concept variants at once
 node bin/cutdesk.js add ./a.png ./b.png ./c.png --asset hero --stage concept \
@@ -96,6 +109,16 @@ node bin/cutdesk.js export supply-crate --out ./supply-crate-review.html
 node bin/cutdesk.js doctor
 ```
 
+### Trace and restore a version
+
+New in Cutdesk v2.2:
+
+- **Scripts and prompts stay with the media.** Add `--source` for each script and `--prompt` for the instruction. Cutdesk saves a copy with that version, so you can still read it after the original has changed. Open **Details** and click **Show diff** to compare the scripts with the previous version.
+- **Identical files are stored once.** Cutdesk recognizes a file by its contents instead of its name. If a new version contains a file that is already in the workspace, it reuses the stored copy and marks the file as **deduped** in the review drawer.
+- **Going back doesn't cost you your edits.** Every version shows its own restore command with a copy button. If a script on disk differs from that version, `cutdesk restore` stops and names the file. Add `--force` to save a backup in `.cutdesk/backups/` first and then put the older script back. Media is only written when you say where, with `--out-media`.
+
+Attached scripts and prompts are saved as readable text, so leave out files that contain passwords or keys.
+
 ---
 
 ## Native MCP Integration
@@ -115,7 +138,8 @@ MCP is the protocol coding agents use to call outside tools. Point your agent at
 
 Available MCP tools:
 - `cutdesk_list_assets`: list assets, their status and how many notes are open
-- `cutdesk_submit`: publish a new version from local files, with an optional `kind` and a `variantLabel` and `rationale` per file
+- `cutdesk_submit`: publish a new version from local files, with an optional `kind`, `sources` and `prompt`, and a `variantLabel` and `rationale` per file (`cutdesk_add` does the same)
+- `cutdesk_restore`: bring back the scripts of an earlier version, with `dryRun` to preview and `outMedia` to write the media too
 - `cutdesk_get_notes`: read all notes, open and resolved, with their position or time and the verdicts
 - `cutdesk_wait_verdict`: wait until a reviewer approves, asks for changes or rejects
 - `cutdesk_tuner_read`: read the current config values and the fingerprint of the file, which is used for conflict checks
