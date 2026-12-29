@@ -9,7 +9,7 @@ This guide takes you from a first run to a review routine with your AI agent. It
 ### Prerequisites
 - **Node.js 22.5 or newer** (Cutdesk uses its built-in SQLite module, so there is nothing to compile)
 - A modern desktop or mobile browser. 3D models need WebGL, the browser's 3D graphics support.
-- Optional: `ffmpeg`, only if you want to regenerate the demo video clip
+- Optional `ffmpeg` and `ffprobe` for loudness, true peak and frame rate measurements
 
 ### Fastest local demo
 ```bash
@@ -17,7 +17,7 @@ npm install
 npm run build
 npm start
 ```
-Then open `http://127.0.0.1:4780`. `npm start` passes `--demo`, so you start in the bundled **Field Studio** project. It has two 3D models, a video, a render, three paint schemes, a sound and a config file to try.
+Open `http://127.0.0.1:4780` and select **Matrix**. The **Relay 06 Studio** demo shows two cuts of the same radio turntable. Scrub them together, then open **Turntable clip** in the workspace to pin a note to a frame. Both clips are silent. To check loudness, add a video with an audio track.
 
 ### Clean workspace for your own project
 One command sets up a workspace and adds review instructions for your agent to `AGENTS.md`:

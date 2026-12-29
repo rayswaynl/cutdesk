@@ -1,6 +1,6 @@
 {
   "name": "cutdesk",
-  "version": "2.5.0-alpha.1",
+  "version": "2.6.0-alpha.1",
   "description": "Lean, local-first review workspace for AI-agent deliveries across 3D models, video, audio, images, live config tuners, and web pages — with built-in SSE and native MCP.",
   "license": "MIT",
   "type": "module",

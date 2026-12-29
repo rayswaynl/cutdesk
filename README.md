@@ -1,12 +1,10 @@
 # Cutdesk
 
-**Review what your AI agents make, on your own machine: 3D models, video, audio, images, live config values and real web pages.**
+Compare video cuts in sync, pin notes to exact frames and check loudness on your own machine. Cutdesk also lets you review 3D models, images, audio and web pages with your team or coding agent.
 
-Cutdesk is for solo founders and small game or 3D teams who are tired of describing visual problems in a chat window. Click the exact spot, frame or moment, leave a note, and let the agent read it back.
+![Two cuts of the Relay 06 radio turntable playing side by side in Cutdesk](./docs/assets/radio-matrix.png)
 
-![Cutdesk v2 reviewing the Halberd Gunship hero GLB](./docs/assets/hero-halberd.png)
-
-- **Quick to try:** `npm install && npm run build && npm start` opens the bundled **Field Studio** demo
+- **Try it locally.** Run `npm install && npm run build && npm start` and open the bundled **Relay 06 Studio** demo.
 - **Live updates:** new versions and notes appear in the browser by themselves, also when they come from the command line or an agent. A local SQLite index keeps track of everything.
 - **Works with your agent:** connect Claude, Codex, Gemini or any other MCP client to `cutdesk mcp`
 - **Approved means locked:** an approved version can't be overwritten. The next revision becomes a new version (`v001 → v002`).
@@ -18,24 +16,19 @@ Cutdesk is for solo founders and small game or 3D teams who are tired of describ
 
 ---
 
-## Showcase
+## Try a product video review
 
-| 3D `v1` vs `v2` Wipe Compare | Physical Livery Variant Picker |
+Open **Matrix** in the demo to compare two cuts of a rotating radio. Drag the playhead to see the same moment in both. Select a cut and press **1** to approve it, **2** to request changes or **3** to reject it.
+
+Back in the workspace, choose **Turntable clip** to pin a note to a frame. You can also inspect the 3D model, compare two stills, pick a finish, listen to the lock chime or adjust the live settings. Both turntable clips are silent. Add a video with sound to see its loudness and true peak.
+
+| Inspect the 3D model | Choose a finish |
 |---|---|
-| ![Halberd 3D Wipe](./docs/assets/halberd-wipe.png) | ![Gunship Liveries](./docs/assets/liveries.png) |
+| ![Radio model and pinned notes](./docs/assets/radio.png) | ![Three radio finishes](./docs/assets/colorways.png) |
 
-| Live Config Tuner & Presets | Review on a Phone |
+| Tune a preset | Review on a phone |
 |---|---|
-| ![Live Tuner](./docs/assets/tuner.png) | ![Mobile 3D Review](./docs/assets/mobile.png) |
-
-The bundled **Field Studio** demo has 7 MIT-licensed assets, so you can try every review mode right away:
-1. **Halberd Gunship:** a detailed `.glb` model (92,836 triangles, 2.94 MB) next to a light version (10,918 triangles, 398 KB), with a glass canopy and 4 pinned notes
-2. **Halberd Turntable:** a 4-second `.mp4` spin around the gunship (72 frames, `960×540`, 18 fps) with notes on exact frames
-3. **Halberd Hero Render:** two versions of a `1280×720` render to compare with a wipe or a difference heatmap
-4. **Gunship Liveries:** three paint schemes to choose from (Tactical Olive, Naval Slate, Desert Sand)
-5. **Lock Chime:** a stereo `.wav` before and after cleanup
-6. **Live Parameters:** a config file with sliders and 4 presets
-7. **Relay 06 Radio:** a textured field radio `.glb` (31,712 triangles, 11 embedded textures)
+| ![Live controls and preview](./docs/assets/tuner.png) | ![Mobile radio review](./docs/assets/mobile.png) |
 
 ---
 
@@ -66,7 +59,7 @@ npm run build
 npm start
 ```
 
-Open `http://127.0.0.1:4780` in your browser. `npm start` passes `--demo`, which loads the **Field Studio** workspace.
+Open `http://127.0.0.1:4780` in your browser. `npm start` passes `--demo`, which loads the **Relay 06 Studio** workspace.
 
 ### Run on a clean project workspace
 

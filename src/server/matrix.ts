@@ -45,23 +45,29 @@ export async function matrix(store: Store, args: unknown): Promise<Matrix> {
       const latest = versions[s].at(-1);
       if (latest?.route !== 'variants' && latest?.files.some(f => f.media === 'video')) available.add(s);
     }
-    const round = versions[stage].at(-1);
-    if (!round || round.route === 'variants') continue;
-    const file = round.files.find(f => f.media === 'video');
-    if (!file) continue;
-    const status = round.meta?.gateStatus;
-    const gate = file.sha256 && file.sha256 === round.meta?.gateSha256 &&
-      (status === 'FILE_OK' || status === 'BLOCKED') ? status : 'Unchecked';
-    const clip: Candidate = {
-      assetId:asset.id, name:asset.name, stage, version:round.version, file, gate,
-      aspect:'—', listening:'Not heard yet', verdict:round.decision?.status, summary:round.decision?.summary,
-    };
-    clips.push(clip);
-    jobs.push(measureFile(store,projectId,asset.id,stage,round.version,file).then(() => {
-      if (file.loudness?.status === 'no-track') clip.listening = 'No audio track';
-      clip.aspect = ratio(file.width,file.height);
-    }));
-    if (jobs.length === 2) await Promise.all(jobs.splice(0));
+    const rounds = versions[stage];
+    const latest = rounds.at(-1);
+    if (!latest || latest.route === 'variants') continue;
+    // The sample wall compares the two actual turntable revisions. Each keeps its own verdict.
+    const paired = projectId === 'relay-demo' && asset.id === 'turntable-clip' && stage === 'look' &&
+      rounds.length === 2 && rounds.every((r,i)=>r.files[0]?.name === 'demo_clip_v'+(i+1)+'.mp4');
+    for (const round of paired ? rounds : [latest]) {
+      const file = round.files.find(f => f.media === 'video');
+      if (!file) continue;
+      const status = round.meta?.gateStatus;
+      const gate = file.sha256 && file.sha256 === round.meta?.gateSha256 &&
+        (status === 'FILE_OK' || status === 'BLOCKED') ? status : 'Unchecked';
+      const clip: Candidate = {
+        assetId:asset.id, name:paired ? (round.version === 1 ? 'Radio · First cut' : 'Radio · Studio cut') : asset.name, stage, version:round.version, file, gate,
+        aspect:'—', listening:'Not heard yet', verdict:round.decision?.status, summary:round.decision?.summary,
+      };
+      clips.push(clip);
+      jobs.push(measureFile(store,projectId,asset.id,stage,round.version,file).then(() => {
+        if (file.loudness?.status === 'no-track') clip.listening = 'No audio track';
+        clip.aspect = ratio(file.width,file.height);
+      }));
+      if (jobs.length === 2) await Promise.all(jobs.splice(0));
+    }
   }
   await Promise.all(jobs);
   clips.sort((a,b) => a.name.localeCompare(b.name,'en',{numeric:true}) || a.assetId.localeCompare(b.assetId));

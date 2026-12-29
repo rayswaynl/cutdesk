@@ -37,7 +37,11 @@ function mount(data:Matrix) {
   const length = (v:HTMLVideoElement) => Number.isFinite(v.duration) ? v.duration : 0;
   const duration = () => Math.max(0,...cards.map(c => length(c.video) || c.clip.file.durationSec || 0));
 
-  get('project').textContent = data.projectName;
+  const title = data.projectId === 'relay-demo' && data.projectName === 'Relay 06 Studio'
+    ? 'Relay 06 · Product video review'
+    : data.projectName === 'Default' ? 'Video review' : data.projectName;
+  get('project').textContent = title;
+  document.title = title+' · Cutdesk';
   get<HTMLAnchorElement>('home').href = '/#project='+encodeURIComponent(data.projectId);
   for (const s of data.availableStages) stage.add(new Option(s.replace('_',' '),s));
   if (data.stage && !data.availableStages.includes(data.stage)) stage.add(new Option(data.stage.replace('_',' '),data.stage));
