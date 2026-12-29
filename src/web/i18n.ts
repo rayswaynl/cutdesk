@@ -237,6 +237,7 @@ const en = {
   'tuner.preset.hero': 'Product Hero',
   'tuner.presetHint': 'Moves the sliders. Nothing is saved until you apply.',
 
+  'variants.ambiguous': 'Duplicate labels. Pick a unique option or reject all and request new labels.',
   'variants.pick': 'Pick winner',
   'variants.revise': 'Pick & revise',
   'variants.rejectAll': 'Reject all',
@@ -530,6 +531,7 @@ const nl: Record<Key, string> = {
   'tuner.preset.hero': 'Productfoto',
   'tuner.presetHint': 'Verplaatst de schuiven. Opslaan gebeurt pas als je toepast.',
 
+  'variants.ambiguous': 'Dubbele labels. Kies een unieke optie of keur alles af en vraag om nieuwe labels.',
   'variants.pick': 'Kies winnaar',
   'variants.revise': 'Kies en pas aan',
   'variants.rejectAll': 'Alles afkeuren',

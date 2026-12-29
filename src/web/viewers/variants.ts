@@ -1,8 +1,7 @@
+import { labelOf, uniqueVariant } from '../../shared/variants';
 import { h, safeUrl } from '../dom';
 import { t } from '../i18n';
 import { button, createFrame, press, type Viewer, type ViewerContext } from './common';
-
-const labelOf = (file: { name: string; variantLabel?: string }): string => file.variantLabel ?? file.name;
 
 export function createViewer(initial: ViewerContext): Viewer {
   let ctx = initial;
@@ -35,6 +34,10 @@ export function createViewer(initial: ViewerContext): Viewer {
           button(t('variants.revise'), () => ctx.pickVariant(label, 'revise')),
         ),
       );
+      if (!uniqueVariant(ctx.take.version.files, label)) {
+        el.title = t('variants.ambiguous');
+        el.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      }
       return { label, el, focus };
     });
     grid.style.setProperty('--count', String(Math.min(cards.length, 3)));
@@ -49,8 +52,9 @@ export function createViewer(initial: ViewerContext): Viewer {
       drawn = key;
       build();
     }
-    const { decision } = ctx.take.version;
-    const winner = decision && decision.status !== 'rejected' ? decision.selectedVariant : undefined;
+    const { files, decision } = ctx.take.version;
+    const winner = decision && decision.status !== 'rejected' && uniqueVariant(files, decision.selectedVariant)
+      ? decision.selectedVariant : undefined;
     for (const { label, el, focus } of cards) {
       press(focus, ctx.variant === label);
       el.classList.toggle('is-focused', ctx.variant === label);
@@ -70,7 +74,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     },
     key(event) {
       const card = cards[Number(event.key) - 1];
-      if (!card) return false;
+      if (!card || card.focus.disabled) return false;
       ctx.setVariant(card.label);
       card.focus.focus({ preventScroll: true });
       return true;

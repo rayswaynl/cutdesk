@@ -66,9 +66,11 @@ export function createDock(actions: DockActions): { el: HTMLElement; update(pick
       if (hint) {
         const v = versionTag(version.version);
         hint.classList.remove('is-warning');
-        hint.textContent = asset.route === 'variants' && state.variant ? t('dock.hintVariant', { label: state.variant, v }) : t('dock.hint', { v });
+        hint.textContent = version.route !== 'variants' ? t('dock.hint', { v })
+          : state.variant ? t('dock.hintVariant', { label: state.variant, v }) : t('variants.ambiguous');
       }
-      for (const el of buttons) el.disabled = state.deciding;
+      const needsPick = version.route === 'variants' && !state.variant;
+      for (const el of buttons) el.disabled = state.deciding || (needsPick && !el.classList.contains('dock-reject'));
     },
     complain() {
       if (hint) {

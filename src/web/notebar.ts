@@ -68,7 +68,7 @@ export function createNoteBar(actions: NoteBarActions): { el: HTMLElement; updat
     composing = null;
     const entry = picked.notes.find(({ note }) => note.id === state.note);
     const locked = picked.version.locked;
-    const kind = kindOf(picked.asset);
+    const kind = kindOf(picked.version);
     const hint = locked ? t('note.locked', { v: versionTag(picked.version.version) }) : t((`note.empty.${kind}` in HINTS ? `note.empty.${kind}` : 'note.empty.other') as Key);
     const label = t(collapsed ? 'note.expand' : 'note.collapse');
     el.className = `notebar ${collapsed ? 'is-collapsed' : ''}`;

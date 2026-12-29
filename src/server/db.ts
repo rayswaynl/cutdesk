@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
+import { labelOf, variantLabelLimit } from '../shared/variants.js';
 import type { Annotation, AssetDetail, AssetSummary, AssetVersion, Decision, FileEntry,
   MediaKind, PageComment, Project, SseEvent, StageId } from '../shared/types.js';
 
@@ -45,7 +46,7 @@ export function format(name: string): [MediaKind, string] {
 export const media = z.enum(['model','video','audio','image','web','tuner','doc']);
 export const upload = z.object({
   name: z.string().min(1), data: z.instanceof(Buffer), media: media.optional(),
-  variantLabel: z.string().max(120).optional(), rationale: z.string().max(1000).optional(),
+  variantLabel: z.string().trim().max(variantLabelLimit).optional(), rationale: z.string().max(1000).optional(),
   width: z.number().positive().optional(), height: z.number().positive().optional(),
   fps: z.number().positive().optional(), durationSec: z.number().positive().optional(),
 });
@@ -71,7 +72,7 @@ const annotation = target.extend({
 });
 const decision = target.extend({
   status: z.enum(['approved','changes','rejected']), summary: z.string().max(10000).default(''),
-  selectedVariant: z.string().max(120).optional(), author,
+  selectedVariant: z.string().max(variantLabelLimit).optional(), author,
 });
 const page = z.object({
   pageUrl: z.string().url().max(4096).regex(/^https?:\/\//i), selector: z.string().max(2000).optional(),
@@ -79,6 +80,11 @@ const page = z.object({
 });
 type VersionRow = { id: number; stage: StageId; version: number; status: AssetVersion['status']; payload: string };
 type AssetRow = Pick<AssetDetail, 'id'|'name'|'projectId'|'kind'|'route'|'currentStage'|'description'|'updatedAt'>;
+
+function inferRoute(kind: MediaKind, files: { variantLabel?: string }[]): AssetVersion['route'] {
+  if (files.some(file => file.variantLabel)) return 'variants';
+  return kind === 'video' || kind === 'audio' || kind === 'tuner' || kind === 'web' ? kind : 'asset';
+}
 
 export class Store {
   readonly db: DatabaseSync;
@@ -143,9 +149,17 @@ export class Store {
     return row;
   }
   private version(row: VersionRow): AssetVersion {
+    const payload = JSON.parse(row.payload);
+    const files = this.payloads<FileEntry>('SELECT payload FROM files WHERE versionId=? ORDER BY rowid', row.id);
+    // A legacy asset's explicit route belongs only to its last submission. Older
+    // versions have no reliable route other than their own labels and media.
+    const latest = payload.route ? undefined : this.rows<Pick<AssetRow,'kind'|'route'>>(
+      'SELECT a.kind,a.route FROM versions v JOIN assets a ON a.projectId=v.projectId AND a.id=v.assetId ' +
+      'WHERE v.id=? AND v.id=(SELECT MAX(id) FROM versions WHERE projectId=v.projectId AND assetId=v.assetId)',row.id)[0];
+    const kind = payload.kind ?? latest?.kind ?? files[0].media;
+    const route = payload.route ?? latest?.route ?? inferRoute(kind,files);
     return {
-      ...JSON.parse(row.payload), version: row.version, status: row.status, locked: row.status === 'approved',
-      files: this.payloads<FileEntry>('SELECT payload FROM files WHERE versionId=? ORDER BY rowid', row.id),
+      ...payload, kind, route, files, version: row.version, status: row.status, locked: row.status === 'approved',
       annotations: this.payloads<Annotation>('SELECT payload FROM annotations WHERE versionId=? ORDER BY rowid', row.id),
       decision: this.payloads<Decision>('SELECT payload FROM decisions WHERE versionId=? ORDER BY rowid DESC LIMIT 1', row.id)[0],
     };
@@ -195,8 +209,18 @@ export class Store {
       const version = seedVersion ?? latest + 1;
       const createdAt = now();
       const kind = body.kind ?? files[0].media ?? format(files[0].name)[0];
-      const route = body.route ?? (files.some(f => f.variantLabel) ? 'variants'
-        : ['video','audio','tuner','web'].includes(kind) ? kind : 'asset');
+      const route = body.route ?? inferRoute(kind,files);
+      if (route === 'variants') {
+        const labels = files.map(labelOf);
+        if (labels.some(label => label.length > variantLabelLimit))
+          throw new Problem(`Variant labels and fallback filenames must be at most ${variantLabelLimit} characters`);
+        if (new Set(labels).size !== files.length) throw new Problem('Duplicate variant label',409);
+      }
+      // Preserve the last legacy route before overwriting the asset summary, even
+      // for an explicit variants round with no labels. Leave existing keys intact.
+      this.run("UPDATE versions AS v SET payload=json_insert(v.payload,'$.kind',a.kind,'$.route',a.route) " +
+        "FROM assets AS a WHERE a.projectId=? AND a.id=? AND json_type(v.payload,'$.route') IS NULL " +
+        'AND v.id=(SELECT MAX(id) FROM versions WHERE projectId=a.projectId AND assetId=a.id)',projectId,assetId);
       this.run('INSERT INTO assets VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(projectId,id) DO UPDATE SET ' +
         'name=COALESCE(?,assets.name), kind=excluded.kind, route=excluded.route, ' +
         'currentStage=excluded.currentStage, updatedAt=excluded.updatedAt',
@@ -214,7 +238,7 @@ export class Store {
         for (const path of paths) if (lstatSync(path,{throwIfNoEntry:false})?.isFile()) unlinkSync(path);
       } else mkdirSync(dir, { recursive: true });
       const versionId = this.run('INSERT INTO versions(projectId,assetId,stage,version,status,payload) VALUES (?,?,?,?,?,?)',
-        projectId,assetId,stage,version,'in_review',JSON.stringify({ note,author,createdAt,meta })).lastInsertRowid;
+        projectId,assetId,stage,version,'in_review',JSON.stringify({ note,author,createdAt,meta,kind,route })).lastInsertRowid;
       for (const [i,{ data, name, ...attrs }] of files.entries()) {
         const path = paths[i];
         const fd = openSync(path,'wx');
@@ -268,8 +292,14 @@ export class Store {
     return this.atomic(() => {
       const projectId = this.project(project);
       const row = this.versionRow({ ...data,projectId });
-      if (data.selectedVariant && !this.version(row).files.some(f => f.variantLabel === data.selectedVariant))
-        throw new Problem('Variant not found',404);
+      const round = this.version(row);
+      if (round.route === 'variants' && data.status === 'approved' && !data.selectedVariant)
+        throw new Problem('Select a variant');
+      if (data.selectedVariant) {
+        const matches = round.files.filter(file => labelOf(file) === data.selectedVariant);
+        if (round.route !== 'variants' || !matches.length) throw new Problem('Variant not found',404);
+        if (matches.length !== 1) throw new Problem('Ambiguous variant label',409);
+      }
       const item: Decision = { ...data,id:randomUUID(),locked:data.status === 'approved',createdAt:now() };
       this.run('INSERT INTO decisions VALUES (?,?,?)',item.id,row.id,JSON.stringify(item));
       this.run('UPDATE versions SET status=? WHERE id=?',item.status,row.id);

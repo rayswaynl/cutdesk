@@ -75,9 +75,12 @@ function locate(text: string, format: TunerState['format'], targets: Set<string>
     const assignment = new RegExp('^\\s*([\\w.-]+)\\s*=\\s*(' + number + ')(?=\\s*(?:#.*)?$)');
     let section: string | undefined = '';
     for (const match of source.matchAll(/[^\r\n]+/g)) {
-      if (/^\s*\[\[/.test(match[0])) { section = undefined; continue; }
-      const header = match[0].match(/^\s*\[\s*([\w.-]+)\s*\]/);
-      if (header) section = header[1] + '.';
+      if (/^\s*\[/.test(match[0])) {
+        // Quoted keys and array tables must not inherit the previous table's prefix.
+        const header = match[0].match(/^\s*\[\s*([\w.-]+)\s*\]\s*(?:#.*)?$/);
+        section = header ? header[1] + '.' : undefined;
+        continue;
+      }
       if (section === undefined) continue;
       const pair = match[0].match(assignment);
       if (pair) add(section+pair[1],pair[2],match.index+pair[0].length-pair[2].length);

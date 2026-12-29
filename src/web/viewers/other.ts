@@ -10,7 +10,7 @@ export function createViewer(initial: ViewerContext): Viewer {
   frame.tools.hidden = true;
   const update = (ctx: ViewerContext) => {
     const { file } = ctx.take;
-    const web = ctx.asset.kind === 'web';
+    const web = ctx.take.version.kind === 'web';
     frame.setTitle(ctx);
     panel.replaceChildren(icon(web ? 'web' : 'doc'), h('h2', null, file.name), h('p', null, t(web ? 'viewer.webHint' : 'viewer.unsupported')), fileLink(file, t(web ? 'viewer.openPage' : 'viewer.openFile')));
   };

@@ -60,6 +60,8 @@ export interface Decision {
 }
 
 export interface AssetVersion {
+  kind: MediaKind;
+  route: AssetSummary['route'];
   version: number;
   note: string;
   author: string;

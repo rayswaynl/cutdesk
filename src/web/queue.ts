@@ -12,7 +12,7 @@ interface QueueActions {
   clear(): void;
 }
 
-export const kindOf = (asset: AssetSummary): IconName & AssetSummary['kind'] | 'variants' => (asset.route === 'variants' ? 'variants' : asset.kind);
+export const kindOf = (asset: Pick<AssetSummary, 'route' | 'kind'>): IconName & AssetSummary['kind'] | 'variants' => (asset.route === 'variants' ? 'variants' : asset.kind);
 
 export function statusLabel(status: AssetSummary['status']): HTMLElement {
   return h('span', { class: 'status', data: { status } }, t(`status.${status}` as Key));

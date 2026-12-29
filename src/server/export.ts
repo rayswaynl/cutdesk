@@ -1,4 +1,5 @@
 import type { AssetDetail } from '../shared/types.js';
+import { labelOf } from '../shared/variants.js';
 
 function escape(value: unknown) {
   return String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
@@ -7,7 +8,7 @@ function escape(value: unknown) {
 export function exportCard(asset: AssetDetail) {
   const versions = asset.stageOrder.flatMap(stage => [...asset.versions[stage]].reverse().map(v => {
     const d = v.decision;
-    const files = v.files.map(f => `<li><strong>${escape(f.variantLabel ?? f.name)}</strong>
+    const files = v.files.map(f => `<li><strong>${escape(labelOf(f))}</strong>
       <small>${escape(f.variantLabel ? f.name : f.mimeType)} · ${f.sizeBytes} bytes</small>
       ${f.rationale ? '<p>'+escape(f.rationale)+'</p>' : ''}</li>`).join('');
     const notes = v.annotations.map(a => {

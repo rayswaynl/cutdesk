@@ -1,3 +1,4 @@
+import { labelOf, uniqueVariant } from '../shared/variants';
 import { api, ApiError, connectEvents, type VariantAction } from './api';
 import { openShortcuts, toast } from './dialogs';
 import { createDock } from './dock';
@@ -192,7 +193,7 @@ function paintHead(picked: Selection | null): void {
   const { asset, versions, version, a, b } = picked;
   const comparing = state.compare && a !== null;
   const side = (n: number) => (!comparing ? null : n === a!.version.version ? 'A' : n === b.version.version ? 'B' : null);
-  const canCompare = a !== null && asset.route !== 'variants' && asset.kind !== 'tuner' && asset.kind !== 'audio';
+  const canCompare = a !== null && version.route !== 'variants' && version.kind !== 'tuner' && version.kind !== 'audio';
   const rival = version === b.version ? a : b;
   repaint(
     head,
@@ -201,7 +202,7 @@ function paintHead(picked: Selection | null): void {
       'div',
       { class: 'version-bar' },
       version.files.length > 1 &&
-        asset.route !== 'variants' &&
+        version.route !== 'variants' &&
         h(
           'select',
           { class: 'pill', 'aria-label': t('version.file'), value: picked.take.file.name, onchange: (event: Event) => { state.file = (event.target as HTMLSelectElement).value; state.draft = null; sync(); } },
@@ -263,8 +264,8 @@ function context(picked: Selection): ViewerContext {
 
 function paintViewer(picked: Selection | null): void {
   if (!picked) return closeViewer();
-  const { asset } = picked;
-  const kind = asset.route === 'variants' ? 'variants' : asset.kind === 'tuner' ? 'tuner' : picked.take.file.media in VIEWERS ? picked.take.file.media : 'other';
+  const { asset, version } = picked;
+  const kind = version.route === 'variants' ? 'variants' : version.kind === 'tuner' ? 'tuner' : picked.take.file.media in VIEWERS ? picked.take.file.media : 'other';
   const key = [asset.projectId, asset.id, state.stage, kind, getLocale()].join('/');
   if (key === viewerKey) {
     viewer?.update(context(picked));
@@ -358,18 +359,19 @@ function openStage(stage: StageId): void {
 }
 
 function focusVariant({ version }: Selection, label: string): void {
-  state.variant = label;
-  state.file = version.files.find((file) => (file.variantLabel ?? file.name) === label)?.name ?? null;
+  const file = uniqueVariant(version.files, label);
+  state.variant = file ? label : null;
+  state.file = file?.name ?? null;
 }
 
-/** A verdict on variants always names one, so focus the earlier pick or the first card. */
+/** Restore a previous pick by its effective label, including filename-only choices. */
 function pickDefaults(): void {
   const picked = selection();
-  if (picked?.asset.route !== 'variants') return;
+  state.variant = null;
+  if (picked?.version.route !== 'variants') return;
+  state.compare = false;
   const { files, decision } = picked.version;
-  const file = files.find((f) => f.variantLabel === decision?.selectedVariant) ?? files[0]!;
-  state.variant = file.variantLabel ?? file.name;
-  state.file = file.name;
+  focusVariant(picked, decision?.selectedVariant ?? labelOf(files[0]!));
 }
 
 let assetRequest = 0;
@@ -531,7 +533,10 @@ const VARIANT_ACTION: Record<Decision['status'], VariantAction> = { approved: 'a
 async function decide(status: Decision['status']): Promise<void> {
   const picked = selection();
   if (!picked) return;
-  if (picked.asset.route === 'variants' && state.variant) return pickVariant(state.variant, VARIANT_ACTION[status]);
+  if (picked.version.route === 'variants') {
+    if (status !== 'rejected' && !state.variant) return;
+    return pickVariant(state.variant ?? '', VARIANT_ACTION[status]);
+  }
   if (status === 'changes' && !state.summary.trim() && !picked.notes.some(({ note }) => !note.resolved && note.verdict !== 'keep')) return dock.complain();
   await submitVerdict(picked, (ref) => api.decide({ ...ref, status, summary: state.summary.trim() || undefined }).then((r) => r.decision));
 }
