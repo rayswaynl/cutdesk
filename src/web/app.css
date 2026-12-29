@@ -1105,6 +1105,35 @@ input[type='range']::-moz-range-thumb {
     display: flex;
   }
 }
+/* The layout toggle takes the room of the orbit slider, so the row stays one line. */
+@container (max-width: 1080px) {
+  .compare-layout:not([hidden]) ~ .orbit {
+    display: none;
+  }
+}
+.split-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  z-index: 4;
+  width: 1px;
+  margin-left: -0.5px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+.split-tag {
+  position: absolute;
+  top: 44px;
+  z-index: 4;
+  pointer-events: none;
+}
+.split-tag-a {
+  left: 16px;
+}
+.split-tag-b {
+  left: calc(50% + 12px);
+}
 
 /* Video */
 .video-panes {
@@ -1136,6 +1165,37 @@ input[type='range']::-moz-range-thumb {
 .is-split .pane-tag {
   display: block;
 }
+/* Wipe: both takes share one grid cell and the upper one is clipped. */
+.video-panes.is-wipe {
+  position: absolute;
+  grid-template-columns: 1fr;
+}
+.video-panes.is-wipe .video-pane {
+  grid-area: 1 / 1;
+}
+.video-panes.is-wipe .pane-tag {
+  display: block;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+}
+.video-panes.is-wipe .pane-tag.is-right {
+  right: 8px;
+  left: auto;
+}
+.sync-chip {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: 600 11.5px var(--mono);
+  white-space: nowrap;
+}
+.sync-chip.is-drift {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
 .timeline {
   position: relative;
   padding-top: 22px;
@@ -1152,6 +1212,39 @@ input[type='range']::-moz-range-thumb {
   overflow: hidden;
   border-radius: 4px;
   background: var(--track);
+}
+.video-wave {
+  position: absolute;
+  inset: 2px 0;
+  width: 100%;
+  height: calc(100% - 4px);
+  border-radius: 3px;
+  opacity: 0.72;
+  pointer-events: none;
+}
+/* A waveform needs a taller rail to be readable. */
+.scrub:has(.video-wave:not([hidden])) {
+  height: 40px;
+}
+.scrub:has(.video-wave:not([hidden])) .scrub-rail {
+  inset: 4px 0;
+}
+.scrub-probe,
+.wave-probe {
+  position: absolute;
+  z-index: 5;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: var(--text);
+  font: 11px var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.scrub-probe {
+  top: -22px;
+  transform: translateX(-50%);
 }
 .scrub-played {
   height: 100%;
@@ -1180,8 +1273,12 @@ input[type='range']::-moz-range-thumb {
   position: absolute;
   inset: 50px 16px 16px;
   display: grid;
-  grid-auto-rows: minmax(0, 1fr);
+  grid-auto-rows: minmax(96px, 1fr);
   gap: 12px;
+  overflow-y: auto;
+}
+.waves.is-diff {
+  grid-template-rows: minmax(96px, 1fr) minmax(96px, 1fr) minmax(76px, 0.7fr);
 }
 .wave {
   display: flex;
@@ -1229,10 +1326,88 @@ input[type='range']::-moz-range-thumb {
   white-space: nowrap;
 }
 .wave-levels {
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.wave-badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.wave-badge {
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  font: 600 11px var(--mono);
+  white-space: nowrap;
+}
+.wave-badge[data-tone='warn'] {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.wave-badge[data-tone='danger'] {
+  background: var(--rose-soft);
+  color: var(--rose-text);
+}
+.wave-badge[data-tone='muted'] {
+  background: var(--surface-3);
+  color: var(--muted);
+}
+.wave-diff,
+.wave[data-side='diff'] {
+  border-color: var(--amber);
+}
+.wave-diff .wave-head,
+.wave[data-side='diff'] .wave-head {
+  background: var(--amber-soft);
+}
+.wave-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+/* As a slider it pans a zoomed waveform, and must not clip its own thumb. */
+input.wave-scroll {
+  flex: 0 1 140px;
+  min-width: 0;
+  overflow: visible;
+}
+.wave-ruler {
+  height: 18px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font: 11px/1 var(--mono);
+}
+.wave-crosshair {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 4;
+  width: 1px;
+  background: var(--sky);
+  pointer-events: none;
+}
+.wave-probe {
+  top: 6px;
+}
+.wave-zoom,
+.wave-events {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+select.pill.audio-fps {
+  max-width: 84px;
+  padding: 0 8px;
 }
 .wave-body {
   position: relative;
@@ -2297,6 +2472,23 @@ input[type='range']::-moz-range-thumb {
   .tools .btn {
     padding: 0 10px;
   }
+  .tools > *,
+  .tools-row > * {
+    max-width: 100%;
+  }
+  .wave-head {
+    min-height: 40px;
+    gap: 8px;
+  }
+  .split-tag {
+    top: 52px;
+  }
+  .split-tag-a {
+    left: 12px;
+  }
+  .split-tag-b {
+    left: calc(50% + 8px);
+  }
   .notebar {
     padding-left: 12px;
   }
@@ -2381,7 +2573,8 @@ input[type='range']::-moz-range-thumb {
 
 @media (max-width: 600px) {
   .stage.stage-tuner,
-  .stage.stage-variants {
+  .stage.stage-variants,
+  .stage.stage-audio {
     height: auto;
     overflow: visible;
   }
@@ -2444,8 +2637,16 @@ input[type='range']::-moz-range-thumb {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr 1fr;
   }
-  .waves {
-    inset: 42px 10px 10px;
+  .waves,
+  .waves.is-diff {
+    position: static;
+    grid-template-rows: none;
+    grid-auto-rows: auto;
+    overflow-y: visible;
+    padding: 42px 10px 12px;
+  }
+  .wave {
+    min-height: 126px;
   }
   .sheet-scroll {
     inset: 38px 0 0;

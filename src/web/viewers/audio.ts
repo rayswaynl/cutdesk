@@ -1,25 +1,27 @@
 import { clamp, cssVar, h, icon, safeUrl, timecode } from '../dom';
 import { t } from '../i18n';
 import type { Annotation } from '../types';
-import { button, createFrame, press, timeMarkers, versionTag, type Take, type Viewer, type ViewerContext } from './common';
+import { button, createFrame, press, segmented, timeMarkers, versionTag, type Take, type Viewer, type ViewerContext } from './common';
+import { analyzeBuffer, computeDiffBuffer, computeEnvelope, computeTicks, drawEnvelope, formatFrame, probePeakDb, type WaveformAnalysis } from './waveform';
 
-interface Clip {
+interface Clip extends WaveformAnalysis {
   buffer: AudioBuffer;
-  duration: number;
-  peak: number;
-  rms: number;
 }
 
 interface Lane {
   el: HTMLElement;
   canvas: HTMLCanvasElement;
+  ruler: HTMLCanvasElement;
   markers: HTMLElement;
   title: HTMLElement;
   levels: HTMLElement;
-  listen: HTMLButtonElement;
+  badges: HTMLElement;
+  listen: HTMLButtonElement | null;
+  crosshair: HTMLElement;
+  probe: HTMLElement;
   take: Take | null;
   clip: Clip | null;
-  bars: Float32Array;
+  cache?: { start: number; end: number; env: ReturnType<typeof computeEnvelope> };
 }
 
 const SAMPLE_RATE = 48000;
@@ -28,20 +30,12 @@ const round = (n: number): number => Math.round(n * 1000) / 1000;
 const db = (value: number): number => (value > 0.00001 ? 20 * Math.log10(value) : -100);
 const dbText = (value: number): string => `${value <= -99 ? '-∞' : value.toFixed(1)} dBFS`;
 
-async function decode(url: string): Promise<Clip> {
-  const response = await fetch(url);
+async function decode(url: string, signal: AbortSignal): Promise<Clip> {
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   // An offline context decodes without needing a user gesture first.
   const buffer = await new OfflineAudioContext(2, 1, SAMPLE_RATE).decodeAudioData(await response.arrayBuffer());
-  let peak = 0;
-  let sum = 0;
-  for (let c = 0; c < buffer.numberOfChannels; c++) {
-    for (const sample of buffer.getChannelData(c)) {
-      peak = Math.max(peak, Math.abs(sample));
-      sum += sample * sample;
-    }
-  }
-  return { buffer, duration: buffer.duration, peak, rms: Math.sqrt(sum / (buffer.length * buffer.numberOfChannels)) };
+  return { buffer, ...analyzeBuffer(buffer) };
 }
 
 /** Both takes run as equally long buffers, so A and B stay sample-aligned through loops. */
@@ -72,21 +66,40 @@ export function createViewer(initial: ViewerContext): Viewer {
   const clips = new Map<string, Promise<Clip>>();
   const frame = createFrame('stage-audio');
 
-  const createLane = (side: 'a' | 'b'): Lane => {
+  const lifetime = new AbortController();
+  let fps = 24;
+  let zoom = 1;
+  let viewStart = 0;
+  let showDiff = false;
+  let lastPlaybackTime: number | null = null;
+  let hover: { lane: Lane; fraction: number } | null = null;
+
+  const createLane = (side: 'a' | 'b' | 'diff'): Lane => {
+    const diff = side === 'diff';
     const canvas = h('canvas', { class: 'wave-canvas', role: 'img' });
+    const ruler = h('canvas', { class: 'wave-ruler', 'aria-hidden': 'true', style: { margin: '0 12px', width: 'calc(100% - 24px)', flex: 'none' } });
     const markers = h('div', { class: 'wave-markers' });
     const title = h('span', { class: 'wave-title' });
     const levels = h('span', { class: 'wave-levels mono' });
-    const listen = h('button', { type: 'button', class: 'wave-head' }, h('kbd', null, side.toUpperCase()), title, levels);
-    const el = h('section', { class: 'wave', data: { side } }, listen, h('div', { class: 'wave-body' }, canvas, markers));
-    const lane: Lane = { el, canvas, markers, title, levels, listen, take: null, clip: null, bars: new Float32Array() };
-    listen.addEventListener('click', () => lane.take && ctx.selectVersion(lane.take.version.version));
+    const badges = h('span', { class: 'wave-badges' });
+    const crosshair = h('span', { class: 'wave-crosshair', hidden: true });
+    const probe = h('span', { class: 'wave-probe mono', hidden: true });
+    const listen = diff ? null : h('button', { type: 'button', class: 'wave-head' });
+    const header = listen ?? h('div', { class: 'wave-head', title: t('audio.deltaHint') });
+    header.append(h('kbd', null, diff ? 'Δ' : side.toUpperCase()), title, badges, levels);
+    const body = h('div', { class: 'wave-body' }, canvas, markers, crosshair, probe);
+    const el = h('section', { class: diff ? 'wave wave-diff' : 'wave', data: { side } }, header, !diff && ruler, body);
+    const lane: Lane = { el, canvas, ruler, markers, title, levels, badges, listen, crosshair, probe, take: null, clip: null };
+    listen?.addEventListener('click', () => lane.take && ctx.selectVersion(lane.take.version.version));
     bindWave(lane);
     return lane;
   };
   const laneA = createLane('a');
   const laneB = createLane('b');
+  const delta = createLane('diff');
+  // The difference is visual only. It never joins the pair of playback voices.
   const lanes = [laneA, laneB];
+  const all = [...lanes, delta];
   const list = h('div', { class: 'waves' });
   frame.stage.append(list);
 
@@ -124,18 +137,72 @@ export function createViewer(initial: ViewerContext): Viewer {
   const meterPeak = h('i', { class: 'meter-peak' });
   const meterRms = h('i', { class: 'meter-rms' });
   const meterText = h('output', { class: 'mono meter-text' });
+  const views = segmented<'dual' | 'diff'>(t('audio.view'), [['dual', t('audio.dual')], ['diff', t('audio.diff')]], 'dual', (value) => {
+    showDiff = value === 'diff';
+    views.set(value);
+    sync();
+  });
+  const zooms = segmented(t('audio.zoom'), ['1', '2', '4', '8'].map(n => [n, n + '×']), '1', n => setZoom(Number(n)));
+  zooms.el.classList.add('wave-zoom');
+  const pan = h('input', { type: 'range', class: 'wave-scroll', min: 0, max: 1, step: 'any', hidden: true, 'aria-label': t('video.timeline'), style: { 'flex-basis': '96px' } });
+  pan.addEventListener('input', () => {
+    viewStart = pan.valueAsNumber;
+    draw();
+  });
+  const frameGrid = h('select', { class: 'pill audio-fps', value: fps },
+    [18, 24, 30, 60].map(n => h('option', { value: n }, `${n} fps`)));
+  frameGrid.addEventListener('change', () => {
+    fps = Number(frameGrid.value);
+    sync();
+  });
+  const prevFrame = button('-1f', () => step(-1), { class: 'mono', title: t('audio.prevFrame') });
+  const nextFrame = button('+1f', () => step(1), { class: 'mono', title: t('audio.nextFrame') });
+  const prevEvent = button(t('audio.prevEvent'), () => jump(-1), { icon: 'chevron', iconOnly: true });
+  const nextEvent = button(t('audio.nextEvent'), () => jump(1), { icon: 'chevron', iconOnly: true });
+  prevEvent.style.transform = 'rotate(180deg)';
   frame.tools.append(
-    playButton,
-    clock,
+    playButton, prevFrame, nextFrame, clock, frameGrid,
+    h('div', { class: 'wave-events' }, prevEvent, nextEvent),
     loopButton,
     clearButton,
     noteButton,
     h('div', { class: 'meter', role: 'img', 'aria-label': t('audio.level') }, h('div', { class: 'meter-bar' }, meterRms, meterPeak), meterText),
+    views.el, zooms.el, pan,
   );
 
   const total = () => Math.max(laneA.clip?.duration ?? 0, laneB.clip?.duration ?? 0);
   const active = () => (laneA.take?.version.version === ctx.take.version.version ? laneA : laneB);
   const loopRange = (): [number, number] => region ?? [0, total()];
+
+  const span = () => total() / zoom;
+  const events = () => {
+    const clip = active().clip;
+    return clip ? [...clip.spikes.map(hit => hit.time), ...clip.deadSpans.map(gap => gap.start)].sort((a, b) => a - b) : [];
+  };
+
+  function jump(direction: number): void {
+    const points = events();
+    if (!points.length) return;
+    if (playing) pause();
+    if (direction < 0) points.reverse();
+    seek(points.find(time => (time - offset) * direction > 1 / SAMPLE_RATE) ?? points[0]);
+  }
+
+  function step(direction: number): void {
+    if (!ready) return;
+    if (playing) pause();
+    seek(offset + direction / fps);
+  }
+
+  function setZoom(next: number, anchor?: number): void {
+    if (!total()) return;
+    const at = anchor ?? clamp((position() - viewStart) / span(), 0, 1);
+    const time = viewStart + at * span();
+    zoom = clamp(next, 1, 8);
+    viewStart = clamp(time - at * span(), 0, total() - span());
+    zooms.set(String(zoom));
+    draw();
+  }
 
   function position(): number {
     if (!playing || !audio) return offset;
@@ -187,7 +254,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     }
     voices[0]!.source.onended = () => {
       playing = false;
-      offset = 0;
+      offset = viewStart = 0;
       voices = [];
       sync();
     };
@@ -212,6 +279,7 @@ export function createViewer(initial: ViewerContext): Viewer {
   function seek(time: number): void {
     // While decoding there is no length yet. The load clamps the position afterwards.
     offset = ready ? clamp(time, 0, total()) : Math.max(0, time);
+    if (ready && (offset < viewStart || offset > viewStart + span())) viewStart = clamp(offset - span() / 2, 0, total() - span());
     if (playing) void play();
     draw();
   }
@@ -250,74 +318,123 @@ export function createViewer(initial: ViewerContext): Viewer {
     raf = playing ? requestAnimationFrame(tick) : 0;
   }
 
-  function computeBars(lane: Lane): void {
-    const count = Math.max(1, Math.floor(lane.canvas.clientWidth / 4));
-    lane.bars = new Float32Array(count);
-    if (!lane.clip) return;
-    const { buffer } = lane.clip;
-    const perBar = (total() * buffer.sampleRate) / count;
-    for (let c = 0; c < buffer.numberOfChannels; c++) {
-      const data = buffer.getChannelData(c);
-      for (let i = 0; i < count; i++) {
-        const end = Math.min(data.length, Math.floor((i + 1) * perBar));
-        for (let s = Math.floor(i * perBar); s < end; s++) lane.bars[i] = Math.max(lane.bars[i]!, Math.abs(data[s]!));
-      }
-    }
-  }
-
   function draw(): void {
     const now = position();
-    clock.textContent = timecode(now);
+    clock.textContent = `${timecode(now)} · ${formatFrame(now, fps)}`;
     noteLabel.textContent = region ? t('audio.noteLoop') : t('audio.noteAt', { t: timecode(now) });
     measure();
-    for (const lane of lanes) if (lane.take) drawLane(lane, now);
+    // Page only when playback crosses an edge. A manual pan can inspect another
+    // part of the track without snapping straight back on the next animation frame.
+    const wasVisible = lastPlaybackTime === null || (lastPlaybackTime >= viewStart && lastPlaybackTime < viewStart + span());
+    if (playing && zoom > 1 && (wasVisible || now < (lastPlaybackTime ?? 0)) && (now < viewStart || now >= viewStart + span())) {
+      viewStart = clamp(now - span() * 0.1, 0, total() - span());
+    }
+    lastPlaybackTime = playing ? now : null;
+    pan.hidden = !ready || zoom === 1;
+    pan.max = String(total() - span());
+    pan.value = String(viewStart);
+    pan.setAttribute('aria-valuetext', timecode(viewStart));
+    for (const lane of all) if (lane.el.parentElement) drawLane(lane, now);
+    if (hover) probeAt(hover.lane, hover.fraction);
+  }
+
+  function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
+    const { clientWidth: width, clientHeight: height } = canvas;
+    const g = canvas.getContext('2d');
+    if (!g || !width || !height) return null;
+    const ratio = Math.min(devicePixelRatio || 1, 3);
+    if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
+    if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return g;
+  }
+
+  function drawRuler(canvas: HTMLCanvasElement): void {
+    const g = context(canvas);
+    if (!g) return;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    g.clearRect(0, 0, width, height);
+    g.fillStyle = cssVar('--muted');
+    g.font = getComputedStyle(canvas).font;
+    for (const { x, time, major } of computeTicks(viewStart, viewStart + span(), width, fps)) {
+      const size = major ? 7 : 3;
+      g.fillRect(Math.floor(x), height - size, 1, size);
+      if (major && x + 116 < width) g.fillText(`${timecode(time)} · ${formatFrame(time, fps)}`, x + 4, 11);
+    }
   }
 
   function drawLane(lane: Lane, now: number): void {
-    const { canvas, bars } = lane;
-    const g = canvas.getContext('2d');
+    const { canvas, clip } = lane;
+    const g = context(canvas);
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    if (!g || !width) return;
-    const ratio = Math.min(devicePixelRatio || 1, 3);
-    const pixels = [Math.round(width * ratio), Math.round(height * ratio)] as const;
-    if (canvas.width !== pixels[0] || canvas.height !== pixels[1]) [canvas.width, canvas.height] = pixels;
-    g.setTransform(ratio, 0, 0, ratio, 0, 0);
-    g.clearRect(0, 0, width, height);
-    const color = cssVar(lane === laneA ? '--sky' : '--accent-text');
-    const length = total();
-    const x = (time: number) => (length ? (time / length) * width : 0);
-    if (region) {
-      g.fillStyle = color;
-      g.globalAlpha = looping ? 0.2 : 0.11;
-      g.fillRect(x(region[0]), 0, x(region[1]) - x(region[0]), height);
-      g.globalAlpha = 0.9;
-      for (const edge of region) g.fillRect(x(edge) - 1, 0, 2, height);
+    if (!g) return;
+    if (!clip || !span()) {
+      g.clearRect(0, 0, width, height);
+      drawRuler(lane.ruler);
+      return;
     }
-    const head = x(now);
-    g.fillStyle = color;
-    bars.forEach((value, i) => {
-      const size = Math.max(1.5, value * (height - 12));
-      g.globalAlpha = (lane === active() ? 1 : 0.55) * (i * 4 <= head ? 1 : 0.72);
-      g.beginPath();
-      g.roundRect(i * 4, (height - size) / 2, 2.8, size, 1.2);
-      g.fill();
+    const end = viewStart + span();
+    if (!lane.cache || lane.cache.start !== viewStart || lane.cache.end !== end || lane.cache.env.mins.length !== width) {
+      lane.cache = { start: viewStart, end, env: computeEnvelope(clip.buffer, total(), viewStart, end, width) };
+      drawRuler(lane.ruler);
+    }
+    lane.markers.style.width = `${zoom * 100}%`;
+    lane.markers.style.left = `${-viewStart / span() * 100}%`;
+    const head = (now - viewStart) / span() * width;
+    drawEnvelope(g, width, height, lane.cache.env, {
+      color: cssVar(lane === laneA ? '--sky' : lane === delta ? '--amber' : '--accent-text'),
+      headColor: cssVar('--stage-text'), deadColor: cssVar('--amber'), clipColor: cssVar('--rose'), spikeColor: cssVar('--amber'),
+      diff: lane === delta, active: lane === active() || lane === delta,
+      startSec: viewStart, endSec: end, duration: clip.duration, deadSpans: clip.deadSpans, spikes: clip.spikes,
+      region, looping, playheadX: head, progressX: head,
     });
-    g.globalAlpha = 1;
-    g.fillStyle = cssVar('--stage-text');
-    g.fillRect(clamp(head, 0, width - 1.5), 0, 1.5, height);
+  }
+
+  function probeAt(lane: Lane, fraction: number): void {
+    if (!lane.clip || !span()) return;
+    hover = { lane, fraction };
+    const time = viewStart + fraction * span();
+    for (const row of all) {
+      row.crosshair.hidden = false;
+      row.crosshair.style.left = `${fraction * 100}%`;
+      row.probe.hidden = row !== lane;
+    }
+    lane.probe.textContent = `${timecode(time)} · ${formatFrame(time, fps)} · ${dbText(probePeakDb(lane.clip.buffer, time))}`;
+    const width = lane.canvas.clientWidth;
+    lane.probe.style.left = `${clamp(fraction * width + 8, 0, Math.max(0, width - lane.probe.offsetWidth))}px`;
+  }
+
+  function hideProbe(): void {
+    hover = null;
+    for (const lane of all) lane.crosshair.hidden = lane.probe.hidden = true;
   }
 
   function bindWave(lane: Lane): void {
     const { canvas } = lane;
     let anchor: number | null = null;
     let moved = false;
-    const timeAt = (event: PointerEvent) => {
+    const fraction = (event: MouseEvent) => {
       const box = canvas.getBoundingClientRect();
-      return clamp((event.clientX - box.left) / box.width, 0, 1) * total();
+      return clamp((event.clientX - box.left) / box.width, 0, 1);
     };
+    const timeAt = (event: PointerEvent) => viewStart + fraction(event) * span();
+    canvas.addEventListener('pointerleave', hideProbe);
+    canvas.addEventListener('wheel', (event) => {
+      if (!ready) return;
+      if (event.ctrlKey || event.altKey) {
+        event.preventDefault();
+        setZoom(zoom * (event.deltaY < 0 ? 2 : 0.5), fraction(event));
+      } else if (zoom > 1 && (event.deltaX || event.shiftKey)) {
+        event.preventDefault();
+        const pixels = (event.deltaX || event.deltaY) * (event.deltaMode === 1 ? 16 : 1);
+        viewStart = clamp(viewStart + pixels / canvas.clientWidth * span(), 0, total() - span());
+        draw();
+      }
+    }, { passive: false });
     const nearEdge = (time: number) => {
-      const reach = (9 / (canvas.clientWidth || 1)) * total();
+      const reach = (9 / (canvas.clientWidth || 1)) * span();
       return region ? region.findIndex((edge) => Math.abs(edge - time) < reach) : -1;
     };
     canvas.addEventListener('pointerdown', (event) => {
@@ -331,13 +448,14 @@ export function createViewer(initial: ViewerContext): Viewer {
     });
     canvas.addEventListener('pointermove', (event) => {
       const time = timeAt(event);
+      probeAt(lane, fraction(event));
       if (anchor === null) {
         canvas.style.cursor = nearEdge(time) >= 0 ? 'ew-resize' : 'text';
         return;
       }
       if (!ready) return;
       const distance = Math.abs(time - anchor);
-      if (!moved && (distance / total()) * canvas.clientWidth < 5) return;
+      if (!moved && (distance / span()) * canvas.clientWidth < 5) return;
       moved = true;
       if (distance < 0.03) return;
       region = [Math.min(anchor, time), Math.max(anchor, time)];
@@ -346,6 +464,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     const finish = (event: PointerEvent) => {
       if (anchor === null) return;
       anchor = null;
+      if (event.pointerType === 'touch' || event.type === 'pointercancel') hideProbe();
       if (!ready) return;
       if (moved && region) {
         looping = true;
@@ -362,7 +481,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     const url = safeUrl(take.file.url);
     let clip = clips.get(url);
     if (!clip) {
-      clip = decode(url);
+      clip = decode(url, lifetime.signal);
       clip.catch(() => clips.delete(url));
       clips.set(url, clip);
     }
@@ -379,10 +498,16 @@ export function createViewer(initial: ViewerContext): Viewer {
     region = null;
     silence();
     // Nothing of the previous files may stay playable or on screen.
-    for (const lane of lanes) lane.clip = null;
+    hideProbe();
+    viewStart = 0;
+    lastPlaybackTime = null;
+    for (const lane of all) {
+      lane.clip = null;
+      lane.cache = undefined;
+    }
     const urls = wanted.map((take) => take && safeUrl(take.file.url));
     for (const url of clips.keys()) if (!urls.includes(url)) clips.delete(url);
-    lanes.forEach(computeBars);
+
     let failed = ctx.take.file;
     frame.message('busy', t('viewer.loading', { file: ctx.take.file.name }));
     try {
@@ -401,7 +526,7 @@ export function createViewer(initial: ViewerContext): Viewer {
       ready = true;
       offset = Math.min(offset, total());
       frame.message();
-      lanes.forEach(computeBars);
+      viewStart = clamp(offset - span() / 2, 0, total() - span());
       sync();
     } catch {
       if (disposed || request !== key) return;
@@ -416,20 +541,49 @@ export function createViewer(initial: ViewerContext): Viewer {
     frame.setCorner(`${SAMPLE_RATE / 1000} kHz`);
     laneA.take = ctx.a;
     laneB.take = ctx.b;
+    views.el.hidden = !ctx.a;
+    frameGrid.setAttribute('aria-label', t('audio.frameGrid', { fps }));
     const visible = lanes.filter((lane) => lane.take);
-    if (list.childElementCount !== visible.length) list.replaceChildren(...visible.map((lane) => lane.el));
-    for (const lane of visible) {
-      const tag = versionTag(lane.take!.version.version);
-      const on = lane === active();
-      lane.title.textContent = `${tag} · ${lane.take!.file.name}`;
-      lane.levels.textContent = lane.clip ? `${t('audio.peak')} ${dbText(db(lane.clip.peak))} · ${t('audio.rms')} ${dbText(db(lane.clip.rms))}` : '';
-      lane.el.classList.toggle('is-active', on);
-      press(lane.listen, on);
-      lane.listen.disabled = !ready;
-      lane.listen.title = t('audio.listen', { v: tag });
-      lane.canvas.setAttribute('aria-label', t('audio.waveform', { v: tag }));
-      lane.markers.replaceChildren(...(on ? timeMarkers(ctx, total(), focus) : []));
+    if (showDiff && ctx.a) {
+      if (!delta.clip && laneA.clip && laneB.clip) {
+        const buffer = computeDiffBuffer(laneA.clip.buffer, laneB.clip.buffer);
+        delta.clip = { buffer, ...analyzeBuffer(buffer) };
+      }
+      visible.push(delta);
     }
+    if (list.childElementCount !== visible.length || visible.some((lane, i) => list.children[i] !== lane.el)) {
+      hideProbe();
+      list.replaceChildren(...visible.map(lane => lane.el));
+    }
+    list.classList.toggle('is-diff', visible.length === 3);
+    for (const lane of visible) {
+      const on = lane === active();
+      const { clip, take, listen } = lane;
+      if (take && listen) {
+        const tag = versionTag(take.version.version);
+        lane.title.textContent = `${tag} · ${take.file.name}`;
+        lane.el.classList.toggle('is-active', on);
+        press(listen, on);
+        listen.disabled = !ready;
+        listen.title = t('audio.listen', { v: tag });
+        lane.canvas.setAttribute('aria-label', t('audio.waveform', { v: tag }));
+      } else {
+        lane.title.textContent = t('audio.deltaLabel');
+        lane.canvas.setAttribute('aria-label', t('audio.deltaHint'));
+      }
+      lane.levels.textContent = clip ? `${t('audio.peak')} ${dbText(db(clip.peak))} · ${t('audio.rms')} ${dbText(db(clip.rms))}` : '';
+      lane.badges.replaceChildren();
+      if (clip?.spikes.length) {
+        const tone = clip.spikes.some(hit => hit.kind === 'clip') ? 'danger' : 'warn';
+        const count = clip.spikes.length;
+        lane.badges.append(h('span', { class: 'wave-badge', data: { tone } }, t(count === 1 ? 'audio.spikeOne' : 'audio.spikes', { n: count })));
+      }
+      if (clip?.deadSpans.length) lane.badges.append(h('span', { class: 'wave-badge', data: { tone: 'muted' } }, t('audio.dead', { n: clip.deadSpans.length })));
+      lane.markers.replaceChildren(...(on ? timeMarkers(ctx, total(), focus) : []));
+      drawRuler(lane.ruler);
+    }
+    prevEvent.disabled = nextEvent.disabled = !events().length;
+    prevFrame.disabled = nextFrame.disabled = !ready;
     playButton.replaceChildren(icon(playing ? 'pause' : 'play'));
     playButton.setAttribute('aria-label', t(playing ? 'viewer.pause' : 'viewer.play'));
     playButton.disabled = loopButton.disabled = !ready;
@@ -446,11 +600,8 @@ export function createViewer(initial: ViewerContext): Viewer {
     sync();
   }
 
-  const observer = new ResizeObserver(() => {
-    lanes.forEach(computeBars);
-    draw();
-  });
-  observer.observe(list);
+  const observer = new ResizeObserver(draw);
+  for (const lane of all) observer.observe(lane.canvas);
   void load();
   sync();
 
@@ -466,7 +617,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     },
     focus,
     key(event) {
-      const action = { ' ': toggle, ArrowLeft: () => seek(position() - 0.1), ArrowRight: () => seek(position() + 0.1), r: () => seek(0) }[event.key];
+      const action = { ' ': toggle, ArrowLeft: () => step(-1), ArrowRight: () => step(1), r: () => seek(0) }[event.key];
       action?.();
       return Boolean(action);
     },
@@ -475,6 +626,8 @@ export function createViewer(initial: ViewerContext): Viewer {
       playing = false;
       cancelAnimationFrame(raf);
       observer.disconnect();
+      lifetime.abort();
+      clips.clear();
       silence();
       void audio?.close();
     },

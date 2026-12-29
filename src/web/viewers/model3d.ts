@@ -2,7 +2,7 @@ import { h, icon, safeUrl, svg } from '../dom';
 import { formatNumber, t } from '../i18n';
 import type { Annotation } from '../types';
 import { button, createDivider, createFrame, fileLink, PinLayer, press, segmented, versionTag, type Take, type Viewer, type ViewerContext } from './common';
-import type { ModelInfo, ModelScene, Point, Side, Surface } from './model3d-scene';
+import type { CompareMode, Hit, ModelInfo, ModelScene, Point, Side, Surface } from './model3d-scene';
 
 function hasWebgl(): boolean {
   try {
@@ -39,7 +39,9 @@ export function createViewer(initial: ViewerContext): Viewer {
   let surface: Surface = 'material';
   let wire = false;
   let info: ModelInfo | null = null;
-  let measured: Point[] = [];
+  let measured: Hit[] = [];
+  let compareMode: CompareMode = 'wipe';
+  let draws = 0;
   /** The takes on screen. They trail `ctx` while another pair loads. */
   let onScreen: { main: Take; left: Take | null } | null = null;
 
@@ -53,6 +55,8 @@ export function createViewer(initial: ViewerContext): Viewer {
   const hint = h('div', { class: 'stage-hint', role: 'status', hidden: true });
   const divider = createDivider(t('model.divider'), () => frame.stage.getBoundingClientRect(), (at) => scene?.setWipe(at));
   divider.set(0.5);
+  const splitTags = ['a', 'b'].map((side) => h('span', { class: `chip split-tag split-tag-${side}` }));
+  const splitParts = [h('div', { class: 'split-line', 'aria-hidden': 'true' }), ...splitTags];
   frame.stage.append(ruler, pins.el, rulerLabel, gizmo, hint);
 
   const setMode = (next: typeof mode) => {
@@ -78,6 +82,23 @@ export function createViewer(initial: ViewerContext): Viewer {
       corner();
     },
   );
+  const layouts = segmented<CompareMode>(
+    t('model.compareMode'),
+    [
+      ['wipe', t('model.wipe')],
+      ['split', t('model.split')],
+    ],
+    compareMode,
+    (next) => {
+      compareMode = next;
+      layouts.set(next);
+      scene?.setCompareMode(next);
+      sync();
+      // The models moved on screen, so the pins may be hidden by other parts now.
+      occlusion();
+    },
+  );
+  layouts.el.classList.add('compare-layout');
   const toggleWire = () => {
     wire = !wire;
     press(wireButton, wire);
@@ -103,6 +124,7 @@ export function createViewer(initial: ViewerContext): Viewer {
   frame.tools.append(
     pinButton,
     measureButton,
+    layouts.el,
     surfaces.el,
     wireButton,
     button(t('viewer.reset'), reset, { title: `${t('viewer.reset')} (R)` }),
@@ -111,18 +133,25 @@ export function createViewer(initial: ViewerContext): Viewer {
 
   function corner(): void {
     if (!info) return;
+    const detail = surface === 'uv' && info.withoutUv ? t('model.noUv', { n: info.withoutUv }) : t('model.tris', { n: formatNumber(info.triangles) });
     frame.setCorner(
       h('span', null, lengths(info.size)),
-      h('span', { class: 'corner-extra' }, surface === 'uv' && info.withoutUv ? t('model.noUv', { n: info.withoutUv }) : t('model.tris', { n: formatNumber(info.triangles) })),
+      h('span', { class: 'corner-extra' }, draws > 0 ? `${detail} · ${t('model.draws', { n: formatNumber(draws) })}` : detail),
     );
   }
 
   function overlay(): void {
     if (!scene) return;
-    for (const { note } of ctx.notes) pins.place(note.id, note.point3d ? scene.project(note.point3d) : null, hidden.has(note.id));
-    pins.place('draft', ctx.draft?.point3d ? scene.project(ctx.draft.point3d) : null);
+    if (draws !== scene.drawCalls) {
+      draws = scene.drawCalls;
+      corner();
+    }
+    const side = noteSide();
+    for (const { note } of ctx.notes) pins.place(note.id, note.point3d ? scene.project(note.point3d, side) : null, hidden.has(note.id));
+    pins.place('draft', ctx.draft?.point3d ? scene.project(ctx.draft.point3d, side) : null);
 
-    const at = measured.map((point) => scene!.project(point));
+    // Each end stays in the half where it was clicked.
+    const at = measured.map((hit) => scene!.project(hit.point, hit.side));
     ends.forEach((end, i) => {
       end.classList.toggle('is-hidden', !at[i]);
       if (at[i]) end.setAttribute('transform', `translate(${at[i]!.x} ${at[i]!.y})`);
@@ -132,7 +161,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     rulerLabel.hidden = !(from && to);
     if (from && to) {
       for (const [name, value] of Object.entries({ x1: from.x, y1: from.y, x2: to.x, y2: to.y })) line.setAttribute(name, String(value));
-      const [a, b] = measured as [Point, Point];
+      const [a, b] = measured.map((hit) => hit.point) as [Point, Point];
       rulerLabel.textContent = lengths([Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])]);
       rulerLabel.style.transform = `translate(-50%, -150%) translate(${(from.x + to.x) / 2}px, ${(from.y + to.y) / 2}px)`;
     }
@@ -173,7 +202,7 @@ export function createViewer(initial: ViewerContext): Viewer {
         if (isLocked(version)) return ctx.toast(t('note.locked', { v: versionTag(version) }), 'error');
         ctx.startNote({ kind: 'point3d', point3d: point, version, fileName: take.file.name });
       } else {
-        measured = measured.length === 2 ? [point] : [...measured, point];
+        measured = measured.length === 2 ? [hit] : [...measured, hit];
         sync();
       }
     });
@@ -188,8 +217,15 @@ export function createViewer(initial: ViewerContext): Viewer {
     frame.stage.classList.toggle('is-aiming', mode !== 'orbit');
     hint.hidden = mode === 'orbit' || Boolean(ctx.draft) || measured.length === 2;
     hint.textContent = mode === 'pin' ? t('model.pinHint') : t('model.measureHint');
-    if (comparing()) frame.stage.append(divider.el);
+    const split = comparing() && compareMode === 'split';
+    layouts.el.hidden = !comparing();
+    if (comparing() && !split) frame.stage.append(divider.el);
     else divider.el.remove();
+    if (split) {
+      splitTags[0]!.textContent = versionTag(ctx.a!.version.version);
+      splitTags[1]!.textContent = versionTag(ctx.b.version.version);
+      frame.stage.append(...splitParts);
+    } else for (const el of splitParts) el.remove();
     pins.sync(ctx);
     overlay();
     void show();
@@ -227,6 +263,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     ({ ModelScene }) => {
       if (disposed) return;
       scene = new ModelScene(frame.stage);
+      scene.setCompareMode(compareMode);
       scene.onframe = overlay;
       scene.onidle = occlusion;
       listen(scene.canvas);

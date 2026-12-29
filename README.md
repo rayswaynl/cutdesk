@@ -1,18 +1,18 @@
 # Cutdesk
 
-**A lean, local-first review workspace for AI-agent deliveries — across 3D models, video, audio, images, live config tuners, and real web pages.**
+**Review what your AI agents make, on your own machine: 3D models, video, audio, images, live config values and real web pages.**
 
-Built for solo founders, game/3D teams, and agent-assisted engineering loops who are tired of reviewing visual work through walls of chat text.
+Cutdesk is for solo founders and small game or 3D teams who are tired of describing visual problems in a chat window. Click the exact spot, frame or moment, leave a note, and let the agent read it back.
 
 ![Cutdesk v2 reviewing the Halberd Gunship hero GLB](./docs/assets/hero-halberd.png)
 
-- **Fast local setup:** clone, `npm install && npm run build && npm start` (loads the bundled **Field Studio** demo with `--demo`)
-- **Live updates:** Hono HTTP + Server-Sent Events (SSE) + SQLite WAL index (lightweight 200 ms server change check syncs CLI & MCP writes instantly)
-- **Native MCP server:** Connect Claude, Codex, Gemini, or any MCP client straight to `cutdesk mcp`
-- **Immutable approvals:** Once you approve a version, it locks cleanly; every new revision increments `v001 → v002`
-- **Zero cloud lock-in, zero secrets, MIT licensed**
+- **Quick to try:** `npm install && npm run build && npm start` opens the bundled **Field Studio** demo
+- **Live updates:** new versions and notes appear in the browser by themselves, also when they come from the command line or an agent. A local SQLite index keeps track of everything.
+- **Works with your agent:** connect Claude, Codex, Gemini or any other MCP client to `cutdesk mcp`
+- **Approved means locked:** an approved version can't be overwritten. The next revision becomes a new version (`v001 → v002`).
+- **Yours to keep:** no cloud account, no keys to set up, MIT licensed
 
-> **New here?** Read **[GETTING_STARTED.md](./GETTING_STARTED.md)** for step-by-step setup, recommended workflows, tuner setup, MCP integration snippets, supported formats, and team best practices — or click **Get started** right inside the Cutdesk top bar.
+> **New here?** [GETTING_STARTED.md](./GETTING_STARTED.md) walks you through setup, a review routine that works well with agents, and connecting your own config file. You can also click **Get started** in the Cutdesk top bar.
 
 ---
 
@@ -22,18 +22,18 @@ Built for solo founders, game/3D teams, and agent-assisted engineering loops who
 |---|---|
 | ![Halberd 3D Wipe](./docs/assets/halberd-wipe.png) | ![Gunship Liveries](./docs/assets/liveries.png) |
 
-| Live Config Tuner & Presets | Mobile Review (`390 × 844`, `0 px` overflow) |
+| Live Config Tuner & Presets | Review on a Phone |
 |---|---|
 | ![Live Tuner](./docs/assets/tuner.png) | ![Mobile 3D Review](./docs/assets/mobile.png) |
 
-The bundled **Field Studio** demo includes 7 clean, MIT-licensed procedural assets so you can test every tab immediately:
-1. **Halberd Gunship** — `92,836`-tri hero `.glb` (`2.94 MB`) vs `10,918`-tri coarse LOD (`398 KB`) with crewed transparent glass canopy and 4 world-space review pins
-2. **Halberd Turntable** — 72-frame 360° studio turntable `.mp4` (`960×540`, `18 fps`, `4 s`) with frame-pinned notes
-3. **Halberd Hero Render** — `1280×720` `v1` vs `v2` studio render wipe & pixel heatmap
-4. **Gunship Liveries** — 3-variant picker (`Tactical Olive`, `Naval Slate`, `Desert Sand`)
-5. **Lock Chime** — stereo before/after `.wav` pair (noisy raw take vs clean mastered chime)
-6. **Live Parameters** — interactive config tuner with 4 one-click presets & atomic writeback
-7. **Relay 06 Radio** — secondary `31,712`-tri beveled PBR field radio `.glb` (`11` embedded procedural textures)
+The bundled **Field Studio** demo has 7 MIT-licensed assets, so you can try every review mode right away:
+1. **Halberd Gunship:** a detailed `.glb` model (92,836 triangles, 2.94 MB) next to a light version (10,918 triangles, 398 KB), with a glass canopy and 4 pinned notes
+2. **Halberd Turntable:** a 4-second `.mp4` spin around the gunship (72 frames, `960×540`, 18 fps) with notes on exact frames
+3. **Halberd Hero Render:** two versions of a `1280×720` render to compare with a wipe or a difference heatmap
+4. **Gunship Liveries:** three paint schemes to choose from (Tactical Olive, Naval Slate, Desert Sand)
+5. **Lock Chime:** a stereo `.wav` before and after cleanup
+6. **Live Parameters:** a config file with sliders and 4 presets
+7. **Relay 06 Radio:** a textured field radio `.glb` (31,712 triangles, 11 embedded textures)
 
 ---
 
@@ -41,20 +41,20 @@ The bundled **Field Studio** demo includes 7 clean, MIT-licensed procedural asse
 
 | Mode | What you can do |
 |------|-----------------|
-| **3D GLB Inspector** | Orbit/pan/zoom, `RoomEnvironment` PBR reflections, wireframe, vertex normals, clay/matte, UV checker, bounding box readout, 2-point measure, 3D raycast pins, `v1`/`v2` wipe compare |
-| **Video Frame-Pin** | Frame-step (`←`/`→`), variable speed, exact timecode pins, clickable timeline markers, spatial click-on-frame notes |
-| **Audio A/B Review** | Dual-buffer waveform canvas, instant glitch-free A/B switch keeping playhead position, loop region, RMS/peak dBFS meter |
-| **Image Pin/Draw & Diff** | Click-to-pin & box markup, draggable `v1`/`v2` wipe slider, pixel-delta heatmap overlay |
-| **Live Config Tuner** | Sliders backed by real `JSON`, `TOML`, `CSS`, or `Luau` files inside your project data dir with live preview, presets, SHA-256 conflict protection (`409`), and atomic writeback |
-| **3-Variant Chooser** | Put 3 distinct options side-by-side with 1-line rationales; pick a winner, pick & revise, or reject all |
-| **Real-Tab Page Comments** | Load `http://127.0.0.1:4780/overlay/page-comments.js` on any local web page to pin feedback directly to real DOM selectors — never trapped in an iframe |
-| **Static Share Export** | Export any asset review as a self-contained HTML summary card (metadata, annotations, and decisions; media stays local) |
+| **3D models** | Orbit and zoom, pin notes to the surface, measure between two points, and check wireframe, normals, clay and UV views. Compare two versions with **Split \| Wipe**: side by side or behind a slider, always from the same camera angle. |
+| **Video** | Step frame by frame (`←`/`→`), change speed, and pin notes to a spot in an exact frame. Compare two versions with **Split \| Wipe**; both follow the same timeline, and a readout shows whether they are on the same frame. |
+| **Audio** | Switch between A and B without losing your place, loop a region, and see peak and average loudness. Zoom into the waveform on a video frame grid, jump to marked spikes and silences, or open the **A−B** view to see where two takes differ. |
+| **Images** | Pin a point or draw a box, drag a wipe slider between versions, or show changed pixels as a heatmap. |
+| **Live config tuner** | Move sliders that read and write a real JSON, TOML, CSS or Luau file, with a live preview and presets. If the file changed on disk in the meantime, Cutdesk warns you instead of overwriting it. |
+| **Pick one of three** | See three options side by side, each with a one-line reason. Pick one, pick one with changes, or reject all three. |
+| **Web page comments** | Load `http://127.0.0.1:4780/overlay/page-comments.js` on a local web page and pin notes to page elements in its own browser tab. |
+| **Share a summary** | Export a review as a single HTML file with its details, notes and decisions. The media itself stays on your machine. |
 
 ---
 
-## Quick Start (60 seconds)
+## Quick Start
 
-Requires **Node.js `>= 22.5`** (uses built-in `node:sqlite` — no C++ compilers or `node-gyp`).
+You need **Node.js 22.5 or newer**. Its built-in SQLite module is used, so there is nothing to compile.
 
 ```bash
 git clone https://github.com/rayswaynl/cutdesk.git
@@ -64,11 +64,11 @@ npm run build
 npm start
 ```
 
-Open `http://127.0.0.1:4780` in your browser. `npm start` passes `--demo` to seed the bundled **Field Studio** workspace.
+Open `http://127.0.0.1:4780` in your browser. `npm start` passes `--demo`, which loads the **Field Studio** workspace.
 
 ### Run on a clean project workspace
 
-Without `--demo`, Cutdesk starts completely clean (zero demo assets) under a neutral `default` project:
+Without `--demo`, Cutdesk starts empty, in a project called `default`:
 
 ```bash
 # Start a clean workspace in ./.cutdesk
@@ -100,7 +100,7 @@ node bin/cutdesk.js doctor
 
 ## Native MCP Integration
 
-Point any MCP-compatible coding agent at `cutdesk mcp` (stdio JSON-RPC 2.0):
+MCP is the protocol coding agents use to call outside tools. Point your agent at `cutdesk mcp`, which talks over standard input and output:
 
 ```json
 {
@@ -114,16 +114,16 @@ Point any MCP-compatible coding agent at `cutdesk mcp` (stdio JSON-RPC 2.0):
 ```
 
 Available MCP tools:
-- `cutdesk_list_assets` — list assets, statuses, and open-note counts
-- `cutdesk_submit` — publish a new immutable version from local files (supports per-file `variantLabel` & `rationale`, plus `kind`)
-- `cutdesk_get_notes` — read spatial/timecode annotations (open and resolved) and verdicts
-- `cutdesk_wait_verdict` — wait until a reviewer approves, requests changes, or rejects
-- `cutdesk_tuner_read` — read live config parameters and current SHA-256 hash
-- `cutdesk_tuner_write` — apply validated parameter changes atomically
+- `cutdesk_list_assets`: list assets, their status and how many notes are open
+- `cutdesk_submit`: publish a new version from local files, with an optional `kind` and a `variantLabel` and `rationale` per file
+- `cutdesk_get_notes`: read all notes, open and resolved, with their position or time and the verdicts
+- `cutdesk_wait_verdict`: wait until a reviewer approves, asks for changes or rejects
+- `cutdesk_tuner_read`: read the current config values and the fingerprint of the file, which is used for conflict checks
+- `cutdesk_tuner_write`: check new values and save them in one step
 
 ---
 
-## Verification
+## Check your build
 
 ```bash
 npm run typecheck
@@ -136,4 +136,4 @@ node scripts/check-hygiene.mjs
 
 ## License
 
-[MIT](./LICENSE) © Cutdesk Contributors. All bundled demo fixtures in `fixtures/` are procedural/synthetic and released under the same MIT license.
+[MIT](./LICENSE) © Cutdesk Contributors. The demo files in `fixtures/` were all generated for this project and use the same MIT license.

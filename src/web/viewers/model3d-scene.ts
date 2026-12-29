@@ -43,8 +43,10 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 export type Surface = 'material' | 'clay' | 'normals' | 'uv';
 export type Point = [number, number, number];
-/** `left` is the model left of the wipe. */
+/** `left` is the model left of the wipe or the split. */
 export type Side = 'main' | 'left';
+/** `wipe` stacks both models in one view, `split` gives each its own half of the canvas. */
+export type CompareMode = 'wipe' | 'split';
 
 export interface Hit {
   point: Point;
@@ -279,6 +281,10 @@ export class ModelScene {
   private surface: Surface = 'material';
   private wire = false;
   private wipe = 0.5;
+  private compareMode: CompareMode = 'wipe';
+  private draws = 0;
+  /** Aspect ratio the camera distance was last fitted for. */
+  private framed = 1;
   private fitted = false;
   /** True until the reviewer moves the camera. Until then a resize frames the model again. */
   private home = true;
@@ -364,6 +370,7 @@ export class ModelScene {
     this.placeStage();
     this.applySurface();
     if (!this.fitted) this.reset();
+    this.reframe();
     this.fitted = true;
     this.invalidate();
     const size = main.box.getSize(new Vector3());
@@ -385,18 +392,22 @@ export class ModelScene {
     this.invalidate();
   }
 
+  setCompareMode(mode: CompareMode): void {
+    if (mode === this.compareMode) return;
+    this.compareMode = mode;
+    this.reframe();
+    this.invalidate();
+  }
+
+  /** Draw calls of the last frame, over both halves of a comparison. Shadow map passes are not included. */
+  get drawCalls(): number {
+    return this.draws;
+  }
+
   reset(): void {
     if (!this.main) return;
-    // Fit the silhouette itself. The corners of a rotor disc's box are empty and would push the camera back.
-    const right = new Vector3(HOME.z, 0, -HOME.x).normalize();
-    const up = new Vector3().crossVectors(HOME, right);
-    const tan = Math.tan((this.camera.fov * Math.PI) / 360);
-    const offset = new Vector3();
-    let distance = this.radius * 0.5;
-    for (const point of this.hull) {
-      offset.copy(point).sub(this.center);
-      distance = Math.max(distance, offset.dot(HOME) + Math.max(Math.abs(offset.dot(up)) / tan, Math.abs(offset.dot(right)) / (tan * this.camera.aspect)) * 1.08);
-    }
+    this.framed = this.viewAspect;
+    const distance = this.fitDistance(HOME, this.framed);
     this.controls.target.copy(this.center);
     this.controls.minDistance = this.radius * 0.12;
     this.controls.maxDistance = distance * 4;
@@ -427,10 +438,12 @@ export class ModelScene {
     return hit && { point: hit.point.toArray().map((n) => Math.round(n * 1e5) / 1e5) as Point, side };
   }
 
-  project(point: Point): { x: number; y: number } | null {
-    const v = new Vector3(...point).project(this.camera);
+  /** Pixels inside the stage. In a split, `side` picks the half the point is drawn in. */
+  project(point: Point, side: Side = 'main'): { x: number; y: number } | null {
+    const { x, width } = this.viewport(side);
+    const v = this.through(side, () => new Vector3(...point).project(this.camera));
     if (v.z > 1 || Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return null;
-    return { x: ((v.x + 1) / 2) * this.host.clientWidth, y: ((1 - v.y) / 2) * this.host.clientHeight };
+    return { x: x + ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * this.host.clientHeight };
   }
 
   /** True when the surface of that side's model hides the point from the camera. */
@@ -449,7 +462,7 @@ export class ModelScene {
   /** Turns the camera so that a point faces the viewer, and brings it back into the frame after a close-up elsewhere. */
   face(point: Point, side: Side): void {
     const target = this.controls.target;
-    if (!this.project(point)) {
+    if (!this.project(point, side)) {
       const shift = new Vector3(...point).sub(target);
       target.add(shift);
       this.camera.position.add(shift);
@@ -555,15 +568,82 @@ export class ModelScene {
     return [this.main, this.left].flatMap((model) => model?.hull ?? []);
   }
 
+  private get splitting(): boolean {
+    return this.compareMode === 'split' && this.left !== null && this.main !== null;
+  }
+
+  /** The horizontal pixels a side is drawn in: half the canvas in a split, otherwise all of it. */
+  private viewport(side: Side): { x: number; width: number } {
+    const width = this.host.clientWidth;
+    if (!this.splitting) return { x: 0, width };
+    const leftWidth = Math.floor(width / 2);
+    return side === 'left' ? { x: 0, width: leftWidth } : { x: leftWidth, width: width - leftWidth };
+  }
+
+  /** Aspect ratio of the narrowest view on screen, which is the one the models have to fit in. */
+  private get viewAspect(): number {
+    return this.splitting ? Math.max(this.viewport('left').width, 1) / Math.max(this.host.clientHeight, 1) : this.camera.aspect;
+  }
+
+  /** Runs `work` with the camera shaped like one side's view, then restores the full canvas shape. */
+  private through<T>(side: Side, work: () => T): T {
+    if (!this.splitting) return work();
+    const { aspect } = this.camera;
+    this.camera.aspect = Math.max(this.viewport(side).width, 1) / Math.max(this.host.clientHeight, 1);
+    this.camera.updateProjectionMatrix();
+    try {
+      return work();
+    } finally {
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Distance at which the models fill the view from a direction. */
+  private fitDistance(direction: Vector3, aspect: number): number {
+    // Fit the silhouette itself. The corners of a rotor disc's box are empty and would push the camera back.
+    const right = new Vector3(direction.z, 0, -direction.x);
+    if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+    right.normalize();
+    const up = new Vector3().crossVectors(direction, right);
+    const tan = Math.tan((this.camera.fov * Math.PI) / 360);
+    const offset = new Vector3();
+    let distance = this.radius * 0.5;
+    for (const point of this.hull) {
+      offset.copy(point).sub(this.center);
+      distance = Math.max(distance, offset.dot(direction) + Math.max(Math.abs(offset.dot(up)) / tan, Math.abs(offset.dot(right)) / (tan * aspect)) * 1.08);
+    }
+    return distance;
+  }
+
+  /** Entering or leaving a split changes the shape of the view. Keeps the reviewer's angle and moves the camera so the same part stays in frame. */
+  private reframe(): void {
+    // OrbitControls aims its zoom through the full canvas, which is off by half a view in a split.
+    this.controls.zoomToCursor = !this.splitting;
+    const aspect = this.viewAspect;
+    if (!this.main || Math.abs(aspect - this.framed) < 1e-6) return;
+    if (this.home) return this.reset();
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const direction = offset.clone().normalize();
+    const ratio = this.fitDistance(direction, aspect) / this.fitDistance(direction, this.framed);
+    this.framed = aspect;
+    this.controls.maxDistance = this.fitDistance(HOME, aspect) * 4;
+    this.camera.position.copy(this.controls.target).addScaledVector(offset, ratio);
+    this.controls.update();
+    this.invalidate();
+  }
+
   private sideAt(clientX: number): Side {
     const box = this.canvas.getBoundingClientRect();
+    if (this.splitting) return clientX - box.left < this.viewport('left').width ? 'left' : 'main';
     return this.left && (clientX - box.left) / box.width < this.wipe ? 'left' : 'main';
   }
 
   private cast(clientX: number, clientY: number, side: Side): Intersection | null {
     const box = this.canvas.getBoundingClientRect();
-    const at = new Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2);
-    this.ray.setFromCamera(at, this.camera);
+    const { x, width } = this.viewport(side);
+    const at = new Vector2(((clientX - box.left - x) / width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2);
+    this.through(side, () => this.ray.setFromCamera(at, this.camera));
     this.ray.far = Infinity;
     return this.ray.intersectObjects(this[side]?.parts.map((p) => p.mesh) ?? [], false)[0] ?? null;
   }
@@ -698,6 +778,7 @@ export class ModelScene {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
     if (this.home && this.main) this.reset();
+    else this.framed = this.viewAspect;
     // Resizing clears the canvas, so draw again right away instead of flashing.
     this.render();
   }
@@ -716,22 +797,41 @@ export class ModelScene {
     this.aim();
     const width = this.host.clientWidth;
     const height = this.host.clientHeight;
-    // Models and lights stand still, so one shadow pass per model is enough. A wipe needs one per side.
+    // Models and lights stand still, so one shadow pass per model is enough. A comparison needs one per side.
     this.renderer.shadowMap.autoUpdate = this.left !== null;
-    if (this.left && this.main) {
+    this.draws = 0;
+    const draw = () => {
+      this.renderer.render(this.scene, this.camera);
+      // three.js restarts its count on every render call, so a comparison adds up both sides.
+      this.draws += this.renderer.info.render.calls;
+    };
+    if (this.left && this.main && this.compareMode === 'split') {
+      this.renderer.setScissorTest(true);
+      for (const side of ['left', 'main'] as const) {
+        const { x, width: w } = this.viewport(side);
+        this.left.root.visible = side === 'left';
+        this.main.root.visible = side === 'main';
+        this.renderer.setViewport(x, 0, w, height);
+        this.renderer.setScissor(x, 0, w, height);
+        if (w > 0) this.through(side, draw);
+      }
+      this.renderer.setViewport(0, 0, width, height);
+      this.renderer.setScissorTest(false);
+      this.left.root.visible = this.main.root.visible = true;
+    } else if (this.left && this.main) {
       const split = Math.round(width * this.wipe);
       this.renderer.setScissorTest(true);
       for (const [model, x, w] of [[this.left, 0, split], [this.main, split, width - split]] as const) {
         this.left.root.visible = model === this.left;
         this.main.root.visible = model === this.main;
         this.renderer.setScissor(x, 0, w, height);
-        if (w > 0) this.renderer.render(this.scene, this.camera);
+        if (w > 0) draw();
       }
       this.renderer.setScissorTest(false);
       this.left.root.visible = this.main.root.visible = true;
     } else {
       if (this.main) this.main.root.visible = true;
-      this.renderer.render(this.scene, this.camera);
+      draw();
     }
     this.onframe();
     clearTimeout(this.idle);
