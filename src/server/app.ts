@@ -10,12 +10,13 @@ import { annotation, format, Problem, safePath, stageId, submission, target, typ
 import { verifyBlob } from './cas.js';
 import { EventHub } from './events.js';
 import { measuredDetail, measureFile } from './measure.js';
+import { matrix } from './matrix.js';
 import { exportCard } from './export.js';
 import { overlayCss, overlayScript } from './overlay.js';
 import { fixturesPath, openStore, PKG_ROOT, type StoreOptions } from './seed.js';
 import { applyTuner, readTuner } from './tuner.js';
 
-export const version = '2.4.0-alpha.1';
+export const version = '2.5.0-alpha.1';
 const versionQuery = z.string().regex(/^v?\d+$/).transform(s => Number(s.replace(/^v/,'')))
   .pipe(z.number().int().positive().safe()).optional();
 export interface ServerOptions extends StoreOptions { port?: number; host?: string; allowHosts?: string[] }
@@ -125,7 +126,7 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
     c.header('Cross-Origin-Resource-Policy',overlay ? 'cross-origin' : 'same-origin');
     c.header('Cache-Control','no-store');
     const raw = c.env?.incoming?.url?.split('?')[0] ?? c.req.path;
-    if (parts(raw).some(s => s === '..' || /[\\/\x00]/.test(s))) return c.notFound();
+    if (parts(raw).some(s => s === '..' || s.includes('\0') || /[\\/]/.test(s))) return c.notFound();
     const origin = remoteOrigin(c);
     // A separate local development server may embed the overlay. Keep the rest of the API private.
     if (origin && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin)
@@ -142,6 +143,7 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
   app.use('/api/*',bodyLimit({maxSize:256*1024*1024}));
   app.get('/api/health',c => c.json({ok:true,version,uptimeSec:Math.floor(process.uptime()),db:'sqlite-wal',demoMode}));
   app.get('/api/projects',c => c.json({projects:store.projects()}));
+  app.get('/api/matrix',async c => c.json(await matrix(store,{projectId:c.req.query('project'),stage:c.req.query('stage')})));
   app.get('/api/assets',c => c.json({assets:store.list(c.req.query('project'),c.req.query('status'),c.req.query('q'))}));
   app.get('/api/assets/:id',async c => c.json(await measuredDetail(store,c.req.param('id'),c.req.query('project'))));
   app.get('/api/assets/:id/diff',c => c.json({diffs:store.sourceDiff(c.req.param('id'),c.req.query('project'),

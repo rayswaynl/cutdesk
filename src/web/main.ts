@@ -3,7 +3,7 @@ import { api, ApiError, connectEvents, type VariantAction } from './api';
 import { openShortcuts, toast } from './dialogs';
 import { createDock } from './dock';
 import { fill, h, icon, logo, repaint } from './dom';
-import { getLocale, setLocale, t, type Key } from './i18n';
+import { getLocale, setLocale, t } from './i18n';
 import { renderInspector } from './inspector';
 import { createNoteBar } from './notebar';
 import { codeBlock, openOnboarding } from './onboarding';
@@ -11,7 +11,7 @@ import { renderQueue, statusLabel } from './queue';
 import { STAGES } from './stages';
 import { isStage, selection, state, versionsOf, type Selection } from './state';
 import type { Annotation, AssetSummary, Decision, SseEvent, StageId } from './types';
-import { button, createFrame, press, versionTag, type Viewer, type ViewerContext, type ViewerFactory } from './viewers/common';
+import { button, createFrame, versionTag, type Viewer, type ViewerContext, type ViewerFactory } from './viewers/common';
 
 const VIEWERS: Record<string, () => Promise<{ createViewer: ViewerFactory }>> = {
   model: () => import('./viewers/model3d'),
@@ -115,6 +115,8 @@ function paintTopbar(): void {
     searchBox('only-desktop'),
     h('span', { class: 'spacer' }),
     live,
+    h('a', { class: 'btn matrix-link', href: '/matrix.html?' + new URLSearchParams(state.project ? { project: state.project } : {}),
+      title: 'Batch matrix', 'aria-label': 'Batch matrix' }, icon('matrix'), h('span', null, 'Matrix')),
     h('button', { type: 'button', class: 'btn btn-accent start-button', onclick: openOnboarding }, icon('help'), h('span', null, t('app.getStarted'))),
     actions,
     more,

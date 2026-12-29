@@ -124,6 +124,23 @@ Attached scripts and prompts are saved as readable text, so leave out files that
 
 ---
 
+## Review a batch of videos
+
+Give each episode a separate asset ID. Open **Matrix** in the project header to see the first video from each asset's latest version at its current stage. Choose a stage to compare only takes submitted there. Variant rounds stay in the regular reviewer.
+
+```bash
+cutdesk add opening.mp4 --asset opening --stage final
+cutdesk add credits.mp4 --asset credits --stage final
+cutdesk matrix --stage final
+cutdesk matrix --stage final --out matrix.html
+```
+
+Play or scrub up to nine clips together. Shorter clips hold their last frame. **Choose clips** changes the selection. Larger batches split across pages. **Solo audio** follows the selected clip. Click a clip or use the arrow keys, add an optional note, then press **1** to approve, **2** to request changes or **3** to reject. The next unreviewed clip becomes active. In the live workspace, approving locks the reviewed version.
+
+If you already have a `media-gate-v1` report, pass `--gate receipt.json` when adding a single video. Cutdesk checks the path and timestamps and attaches the reported result to the imported bytes. It does not rerun the gate. Without a report, the card says **Unchecked**. A file check or verdict never marks a clip as heard.
+
+Open the exported HTML in a browser and keep its `matrix.html.media` folder beside it. **Save verdicts** downloads JSON. Offline choices stay in the browser until you save them and do not update the workspace.
+
 ## Native MCP Integration
 
 MCP is the protocol coding agents use to call outside tools. Point your agent at `cutdesk mcp`, which talks over standard input and output:
@@ -145,7 +162,11 @@ Shift-click the video timeline or a waveform to pin a frame. On touch, scrub to 
 
 Install FFmpeg and ffprobe on your PATH for integrated loudness (LUFS), true peak (dBTP) and video frame rates. Cutdesk measures the first audio stream on the first review and caches the result by file hash. A dash means the measurement is below the gate or undefined. Silent videos show **No audio track**. If analysis is unavailable, you can still review the file. Video uses a constant frame grid based on the average source rate, with a 24 fps fallback. Variable-rate footage can differ from that grid.
 
-Available MCP tools:
+Available MCP tools
+
+- `cutdesk_matrix` lists the clips, measurements, file checks, verdicts and local wall URL for a project and optional stage. Set `out` to a new relative HTML path under the MCP working directory to export a copy.
+- `cutdesk_diff` compares the source files attached to two versions.
+- `cutdesk_stats` reports storage use and savings across the workspace.
 - `cutdesk_list_assets`: list assets, their status and how many notes are open
 - `cutdesk_submit`: publish a new version from local files, with an optional `kind`, `sources` and `prompt`, and a `variantLabel` and `rationale` per file (`cutdesk_add` does the same)
 - `cutdesk_restore`: bring back the scripts of an earlier version, with `dryRun` to preview and `outMedia` to write the media too

@@ -3,11 +3,12 @@ import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { identifier, media, Problem, stageId, stages, type Store } from '../server/db.js';
+import { identifier, media, Problem, safePath, stageId, stages, type Store } from '../server/db.js';
 import { applyTuner, readTuner } from '../server/tuner.js';
 import { version } from '../server/app.js';
 import { diffVersionSources, readSourceSnapshots, restoreVersion, SECRET_FILE_RE } from '../server/sources.js';
 import { measuredDetail, measureFile } from '../server/measure.js';
+import { matrix, gateMetadata, exportMatrix } from '../server/matrix.js';
 import { casStats } from '../server/cas.js';
 
 const string = {type:'string'};
@@ -21,11 +22,13 @@ const tool = (name:string,description:string,properties:Record<string,unknown>,r
 });
 export const tools = [
   tool('list_assets','List assets and open note counts.',{...project,status:string,q:string}),
-  ...['submit','add'].map(name => tool(name,'Submit local files and optional source snapshots relative to projectRoot (default working directory).',
+  tool('matrix','List current video candidates, measurements, gate reports, verdicts and the review wall URL. Set out to a new relative HTML path to export an offline copy.',
+    {...project,stage:{type:'string',enum:stages},out:string}),
+  tool('submit','Submit local files and optional source snapshots relative to projectRoot (default working directory).',
     { ...asset,files:{type:'array',items:{oneOf:[string,localFile]},minItems:1,maxItems:100},
       projectRoot:string,sources:{type:'array',items:string,maxItems:20},prompt:{type:'string',maxLength:10000},
       kind:{type:'string',enum:media.options},name:string,note:string,author:string,variant:string,rationale:string },
-    ['assetId','stage','files'])),
+    ['assetId','stage','files']),
   tool('restore','Restore project sources and optionally export media. Use dryRun to preview, force to back up and replace dirty files.',
     {...asset,version:{type:'integer',minimum:1},projectRoot:string,outMedia:string,dryRun:{type:'boolean'},force:{type:'boolean'}},
     ['assetId']),
@@ -70,7 +73,7 @@ const local = params.extend({
   name:z.string().optional(),note:z.string().optional(),author:z.string().optional(),
   variant:z.string().optional(),rationale:z.string().optional(),
 });
-export function submitFiles(store: Store, args: unknown, opts: { confine?: boolean } = {}) {
+export function submitFiles(store: Store, args: unknown, opts: { confine?: boolean; gate?: string } = {}) {
   const request = local.parse(args);
   const root = realpathSync(request.projectRoot ?? process.cwd());
   const sources = request.sources && readSourceSnapshots(request.sources,root);
@@ -92,7 +95,11 @@ export function submitFiles(store: Store, args: unknown, opts: { confine?: boole
     return {name:basename(path),data:readFileSync(real),variantLabel:file.variantLabel ?? single?.variant,
       rationale:file.rationale ?? single?.rationale};
   });
-  const result = store.submit({...request,files,sources})!;
+  const source = request.files[0];
+  if (opts.gate && (files.length !== 1 || !/\.(mp4|mov|webm)$/i.test(files[0].name)))
+    throw new Problem('--gate requires one video.');
+  const gate = opts.gate ? gateMetadata(opts.gate,resolve(root,typeof source === 'string' ? source : source.path),files[0].data) : undefined;
+  const result = store.submit({...request,files,sources},undefined,gate)!;
   return {projectId:store.project(request.projectId),assetId:request.assetId,stage:request.stage,...result};
 }
 export async function pin(store: Store, args: unknown) {
@@ -160,6 +167,14 @@ async function call(store: Store, name: string, args: Record<string,unknown>, si
       const {projectId,assetId,stage,diffs} = diffSources(store,args);
       return {projectId,assetId,stage,diffs};
     }
+    case 'cutdesk_matrix': {
+      const {out,...query} = args;
+      const path = out === undefined ? undefined :
+        safePath(realpathSync(process.cwd()),...z.string().min(1).parse(out).split(/[\\/]/));
+      const batch = await matrix(store,query);
+      if (path) exportMatrix(store,batch,path);
+      return path ? {...batch,out} : batch;
+    }
     case 'cutdesk_stats':
       z.object({}).strict().parse(args);
       return casStats(store);
@@ -201,7 +216,7 @@ export function runMcp(store: Store) {
       case 'tools/list': return reply({tools});
       case 'tools/call': {
         const invocation = z.object({name:z.string(),arguments:z.record(z.unknown()).default({})}).safeParse(params);
-        if (!invocation.success || !tools.some(t => t.name === invocation.data.name))
+        if (!invocation.success || (invocation.data.name !== 'cutdesk_add' && !tools.some(t => t.name === invocation.data.name)))
           return error(id,-32602,'Invalid tool name or arguments');
         const controller = new AbortController();
         pending.set(id,controller);

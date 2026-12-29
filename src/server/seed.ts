@@ -128,7 +128,7 @@ export function seed(store: Store, fixturesDir: string) {
       for (const { at,text,verdict } of pins) store.annotate({ ...ref,...at,fileName:files[0]!.name,text,verdict });
       if (changes) store.decide({ ...ref,status:'changes',summary:changes });
     }
-    if (!found && standIn) add(standIn);
+    if (standIn && (!found || kind === 'video')) add(standIn);
   }
   // The queue lists the last change first, by the millisecond. So the featured asset goes in last,
   // and no two assets may share a timestamp.

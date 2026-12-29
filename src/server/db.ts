@@ -19,7 +19,7 @@ export class Problem extends Error {
 }
 
 export function checkSegment(name: string) {
-  if (!name || name.length > 240 || name.includes('..') || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(name)
+  if (!name || name.length > 240 || name.includes('..') || /[\\/:*?"<>|]|[. ]$/.test(name) || [...name].some(c=>c.charCodeAt(0)<32)
       || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) throw new Problem('Invalid path', 403);
 }
 
@@ -178,7 +178,7 @@ export class Store {
     };
   }
   private summary(asset: AssetRow): AssetSummary {
-    const { description, ...base } = asset;
+    const { description: _description, ...base } = asset;
     const state: AssetSummary['stages'] = {};
     let openNotes = 0, thumbnailUrl: string | undefined;
     const latest = this.rows<VersionRow>('SELECT v.* FROM versions v JOIN ' +
@@ -226,9 +226,11 @@ export class Store {
     if (!target) throw new Problem('Version not found',404);
     return diffVersionSources(versions,target,fromVersion);
   }
-  submit(input: z.input<typeof submission>, seedVersion?: number) {
+  submit(input: z.input<typeof submission>, seedVersion?: number, gate?: {gateStatus:string;gateSha256:string}) {
     const body = submission.parse(input);
-    const { assetId, stage, note, author, meta, files, prompt, sources } = body;
+    const { assetId, stage, note, author, files, prompt, sources } = body;
+    // The public upload metadata cannot stand in for an imported file report.
+    const meta = body.meta || gate ? {...body.meta,gateStatus:gate?.gateStatus,gateSha256:gate?.gateSha256} : undefined;
     if (sources && new Set(sources.map(s => s.path.toLowerCase())).size !== sources.length)
       throw new Problem('Duplicate source path',409);
     const created: ReturnType<typeof putBlob>[] = [];

@@ -7,7 +7,9 @@ export default defineConfig({
     outDir: 'dist/web',
     emptyOutDir: true,
     target: 'es2022',
+    modulePreload: { polyfill: false },
     rollupOptions: {
+      input: { index: 'index.html', matrix: 'matrix.html' },
       output: {
         manualChunks: {
           three: ['three'],

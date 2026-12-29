@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import type { FileEntry, StageId } from '../shared/types.js';
 import type { Store } from './db.js';
 
-type Analysis = Pick<FileEntry, 'fps' | 'durationSec' | 'loudness'>;
+type Analysis = Pick<FileEntry, 'width' | 'height' | 'fps' | 'durationSec' | 'loudness'>;
 const run = promisify(execFile);
 const running = new Map<string, Promise<Analysis>>();
 const options = { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024 };
@@ -14,9 +14,16 @@ async function measure(path: string): Promise<Analysis> {
   const result: Analysis = { loudness: { status: 'unavailable' } };
   try {
     const { stdout } = await run('ffprobe', ['-v','error',...input,'-show_entries',
-      'stream=codec_type,avg_frame_rate,duration:stream_disposition=attached_pic:format=duration','-of','json',path], options);
+      'stream=codec_type,avg_frame_rate,width,height,sample_aspect_ratio,duration:stream_side_data=rotation:stream_disposition=attached_pic:format=duration','-of','json',path], options);
     const info = JSON.parse(stdout);
     const video = info.streams.find((s: {codec_type:string; disposition?:{attached_pic?:number}}) => s.codec_type === 'video' && !s.disposition?.attached_pic);
+    if (video?.width && video.height) {
+      const [x,y] = String(video.sample_aspect_ratio).split(':').map(Number);
+      const width = x > 0 && y > 0 ? Math.round(video.width*x/y) : video.width;
+      const rotated = video.side_data_list?.some((s: { rotation?:number }) => Math.abs(s.rotation ?? 0) % 180 === 90);
+      result.width = rotated ? video.height : width;
+      result.height = rotated ? width : video.height;
+    }
     const [num,den] = String(video?.avg_frame_rate).split('/').map(Number);
     const duration = finite(video?.duration) ?? finite(info.format?.duration);
     if (duration && duration > 0) result.durationSec = duration;
@@ -43,7 +50,8 @@ const recent = new Map<string, {until:number; data:Analysis}>();
 export async function measureFile(store: Store, project: string, id: string, stage: StageId, version: number, file: FileEntry) {
   const hash = file.sha256;
   let data = hash && store.payloads<Analysis>('SELECT payload FROM measurements WHERE hash=?',hash)[0];
-  if (!data) {
+  // Earlier cache entries did not include display dimensions.
+  if (!data || (file.media === 'video' && !data.width)) {
     const {path} = store.resolveMediaFile(project,id,stage,version,file.name);
     const cached = recent.get(path);
     if (cached && cached.until > Date.now()) data = cached.data;
@@ -55,7 +63,7 @@ export async function measureFile(store: Store, project: string, id: string, sta
       }
       data = await job;
       if (hash && data.loudness?.status !== 'unavailable')
-        store.run('INSERT OR IGNORE INTO measurements VALUES (?,?)',hash,JSON.stringify(data));
+        store.run('INSERT INTO measurements VALUES (?,?) ON CONFLICT(hash) DO UPDATE SET payload=excluded.payload',hash,JSON.stringify(data));
       else {
         if (recent.size >= 128) recent.delete(recent.keys().next().value!);
         recent.set(path,{until:Date.now()+60_000,data});
@@ -63,6 +71,10 @@ export async function measureFile(store: Store, project: string, id: string, sta
     }
   }
   file.loudness = data.loudness;
+  if (data.width && data.height) {
+    file.width = data.width;
+    file.height = data.height;
+  }
   if (file.media === 'video' && data.fps) file.fps = data.fps;
   if (data.durationSec) file.durationSec = data.durationSec;
 }

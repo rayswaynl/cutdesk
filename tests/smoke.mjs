@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 try { await import('node:sqlite'); }
@@ -208,7 +208,29 @@ try {
   try {
     assert.equal((await rpc('initialize',1,{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'smoke',version:'1'}})).serverInfo.name,'cutdesk');
     send('notifications/initialized');
-    assert.equal((await rpc('tools/list',2)).tools.length,11);
+    const catalog = (await rpc('tools/list',2)).tools;
+    assert.equal(catalog.length,11);
+    assert.ok(catalog.some(tool => tool.name === 'cutdesk_matrix'));
+    const out = basename(dir)+'/review.html';
+    const wall = await rpc('tools/call',11,{name:'cutdesk_matrix',arguments:{projectId,stage:'look',out}});
+    assert.ok(existsSync(out));
+    const clips = JSON.parse(wall.content[0].text).clips;
+    if (assets.some(a=>a.kind==='video')) assert.ok(clips.length > 0);
+    assert.ok(clips.every(c => c.stage === 'look' && c.gate === 'Unchecked' && c.file.media === 'video'));
+    assert.deepEqual((await api('/api/matrix?stage=look')).clips,clips);
+    const video = resolve('fixtures/demo_clip_v2.mp4');
+    if (existsSync(video)) {
+      const report = join(dir,'gate.json');
+      writeFileSync(report,JSON.stringify({schema_version:'media-gate-v1',raw_diagnostic:false,path:video,
+        passed:true,status:'FILE_OK',failures:[]}));
+      cli('add',video,'--data',dir,'--asset','test-cut','--stage','final','--gate',report);
+      const html = join(dir,'batch.html');
+      const batch = JSON.parse(cli('matrix','--data',dir,'--stage','final','--out',html,'--json'));
+      const clip = batch.clips.find(c=>c.assetId==='test-cut');
+      assert.equal(clip.gate,'FILE_OK');
+      assert.ok(existsSync(join(html+'.media',clip.file.sha256+'.mp4')));
+      assert.match(readFileSync(html,'utf8'),/id="snapshot"/);
+    }
     const result = await rpc('tools/call',3,{name:'cutdesk_list_assets',arguments:{projectId}});
     assert.ok(JSON.parse(result.content[0].text).assets.some(a => a.id === 'smoke'));
     if (assets.some(a => a.id === 'relay-chime')) {

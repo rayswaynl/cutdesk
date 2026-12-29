@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='8' fill='%230B0F14'/%3E%3Cpath transform='translate(3.6 3.6) scale(.8)' fill='%23B7F34D' d='M11 3h23l-5 8H15L7 25 2 17zm5 12h10l-4 6H12zM9 29l3-5h19l-5 8H7z'/%3E%3C/svg%3E" />
+  <title>Batch matrix · Cutdesk</title>
+  <link rel="stylesheet" href="/src/web/matrix.css">
+  <script type="module" src="/src/web/matrix.ts"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" id="home" href="/" title="Return to workspace"><svg width="30" height="30" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true"><path d="M11 3h23l-5 8H15L7 25 2 17zm5 12h10l-4 6H12zM9 29l3-5h19l-5 8H7z"/></svg>Cutdesk</a>
+    <h1>Batch matrix</h1>
+    <span id="project"></span>
+    <span id="count"></span>
+    <select id="stage" aria-label="Review stage"><option value="">Current stages</option></select>
+    <button id="choose">Choose clips</button>
+    <button id="save" hidden>Save verdicts</button>
+  </header>
+  <main>
+    <div class="transport">
+      <button id="play" aria-label="Play all" title="Play or pause all clips (Space)">▶</button>
+      <output id="time">00:00.000</output>
+      <input id="seek" type="range" min="0" max="0" value="0" step="any" aria-label="Scrub all clips">
+      <output id="end">00:00.000</output>
+      <button id="solo" aria-pressed="false" title="Listen only to the selected clip">Solo audio</button>
+      <div id="paging" hidden><button id="prev" aria-label="Previous group">‹</button><span id="page"></span><button id="next" aria-label="Next group">›</button></div>
+    </div>
+    <section id="wall" aria-label="Video candidates"></section>
+    <p id="empty" role="status">Loading clips…</p>
+  </main>
+  <footer>
+    <div class="target"><strong id="active"></strong><small id="hint" role="status"></small></div>
+    <input id="note" aria-label="Verdict note" maxlength="4000" placeholder="Optional note for this clip">
+    <div id="votes">
+      <button data-vote="approved" title="Approve and lock this version"><kbd>1</kbd> Approve</button>
+      <button data-vote="changes" title="Request changes"><kbd>2</kbd> Revise</button>
+      <button data-vote="rejected" title="Reject this version"><kbd>3</kbd> Reject</button>
+    </div>
+  </footer>
+  <dialog id="picker">
+    <form method="dialog">
+      <h2>Choose clips</h2>
+      <p>Pick up to nine clips or page through the full batch.</p>
+      <div id="options"></div>
+      <div class="row"><button type="button" id="full">Full batch</button><button type="button" id="cancel">Cancel</button><button id="apply" value="apply">Show selected</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

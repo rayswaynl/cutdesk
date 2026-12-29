@@ -388,6 +388,14 @@ input[type='range']::-moz-range-thumb {
 }
 
 /* Top bar */
+.matrix-link { text-decoration: none; }
+@media (max-width: 1060px) {
+  .matrix-link span { display: none; }
+}
+@media (max-width: 450px) {
+  .topbar .start-button span { display: none; }
+  .topbar .start-button .icon { display: block; }
+}
 .topbar {
   grid-area: top;
   position: relative;

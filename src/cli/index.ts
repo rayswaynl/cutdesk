@@ -14,10 +14,11 @@ const help = `Cutdesk · Local review workspace
   cutdesk serve [--port 4780] [--host 127.0.0.1] [--allow-host <hostname>] [--demo] [--open]
   cutdesk add <files...> --asset <id> --stage <stage> [--name <name>]
               [--note <text>] [--author <name>] [--variant <label>] [--rationale <text>]
-              [--kind <model|video|audio|image|web|tuner|doc>] [--source <path>]... [--prompt <text>]
+              [--kind <model|video|audio|image|web|tuner|doc>] [--source <path>]... [--prompt <text>] [--gate <receipt.json>]
   cutdesk restore <asset> [--stage <stage>] [--version v002|2] [--out-media <path>] [--dry-run] [--force]
   cutdesk diff <asset> [--stage <stage>] [--from v001|1] [--to v002|2] [--json]
   cutdesk stats [--json]
+  cutdesk matrix [--project <id>] [--stage <stage>] [--out matrix.html] [--json]
   cutdesk pin <asset> --frame <n> --note <text> [--fps <rate>] [--file <name>] [--version v002] [--stage <stage>]
   cutdesk notes [--asset <id>] [--stage <stage>] [--json]
   cutdesk wait --asset <id> [--stage <stage>] [--timeout 300]
@@ -96,7 +97,7 @@ async function main() {
     help:{...flag,short:'h'},port:str,host:str,data:str,fixtures:str,demo:flag,open:flag,project:str,
     asset:str,stage:str,name:str,note:str,author:str,kind:str,variant:many,rationale:many,'allow-host':many,
     json:flag,timeout:str,out:str,dir:str,'agents-md':flag,source:many,prompt:str,
-    frame:str,fps:str,file:str,version:str,from:str,to:str,'out-media':str,'dry-run':flag,force:flag,
+    gate:str,frame:str,fps:str,file:str,version:str,from:str,to:str,'out-media':str,'dry-run':flag,force:flag,
   }});
   if (v.help || !command || command === 'help') return console.log(help);
   const [major,minor] = process.versions.node.split('.').map(Number);
@@ -136,13 +137,13 @@ async function main() {
     const db = new DatabaseSync(':memory:');
     const {sqlite} = db.prepare('SELECT sqlite_version() AS sqlite').get()!;
     db.close();
-    console.log(JSON.stringify({node:process.version,sqlite,web:existsSync(resolve(PKG_ROOT,'dist/web/index.html')),
+    console.log(JSON.stringify({node:process.version,sqlite,web:['index.html','matrix.html'].every(name=>existsSync(resolve(PKG_ROOT,'dist/web',name))),
       fixtures:existsSync(resolve(fixturesPath(v.fixtures),'tuner.spec.json'))},null,2));
     return;
   }
-  if (!['add','restore','diff','stats','pin','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
+  if (!['add','restore','diff','stats','pin','matrix','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
   const data = resolve(v.data ?? '.cutdesk');
-  if (['restore','diff','stats','pin'].includes(command) && !existsSync(resolve(data,'cutdesk.sqlite')))
+  if (['restore','diff','stats','pin','matrix'].includes(command) && !existsSync(resolve(data,'cutdesk.sqlite')))
     throw Error('Cutdesk store not found. Check the project directory or --data.');
   if (command === 'stats') {
     if (files.length) throw Error('cutdesk stats takes no positional arguments.');
@@ -177,8 +178,23 @@ async function main() {
           throw Error('Provide at most one variant and one rationale per file.');
         const entries = files.map((path,i) => ({path,variantLabel:v.variant?.[i],rationale:v.rationale?.[i]}));
         const added = submitFiles(store,{...args,files:entries,name:v.name,note:v.note,author:v.author,kind:v.kind,
-          sources:v.source,prompt:v.prompt});
+          sources:v.source,prompt:v.prompt},{gate:v.gate});
         console.log(JSON.stringify(added));
+        break;
+      }
+      case 'matrix': {
+        if (files.length) throw Error('Use --project and --stage to filter the matrix.');
+        const {matrix,exportMatrix} = await import('../server/matrix.js');
+        const result = await matrix(store,{projectId:v.project,stage:v.stage});
+        if (v.out) exportMatrix(store,result,resolve(v.out));
+        if (v.json) console.log(JSON.stringify(result,null,2));
+        else {
+          console.log(result.projectName+' · '+result.clips.length+' clips · '+result.url);
+          for (const clip of result.clips) console.log([clip.name,'v'+clip.version,clip.aspect,
+            clip.file.durationSec ? clip.file.durationSec.toFixed(2)+'s' : '—',levels(clip.file).replace('LUFS','LUFS-I'),
+            clip.gate,clip.listening,clip.verdict ?? 'Pending'].join('  '));
+          if (v.out) console.log('Exported '+resolve(v.out)+' and its .media folder');
+        }
         break;
       }
       case 'restore': {

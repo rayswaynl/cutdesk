@@ -32,7 +32,7 @@ function locate(text: string, format: TunerState['format'], targets: Set<string>
   }
   if (format === 'json') {
     JSON.parse(text.replace(/^\uFEFF/,''));
-    const tokens = text.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]]|[^\s,:[\]{}"]+/g);
+    const tokens = text.matchAll(/"(?:\\.|[^"\\])*"|[{}[\]]|[^\s,:[\]{}"]+/g);
     const next = () => tokens.next().value!;
     function walk(path: string[], token: RegExpMatchArray) {
       if (token[0] === '{') {
