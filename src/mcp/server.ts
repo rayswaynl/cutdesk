@@ -6,11 +6,13 @@ import { z } from 'zod';
 import { identifier, media, Problem, stageId, stages, type Store } from '../server/db.js';
 import { applyTuner, readTuner } from '../server/tuner.js';
 import { version } from '../server/app.js';
-import { readSourceSnapshots, restoreVersion, SECRET_FILE_RE } from '../server/sources.js';
+import { diffVersionSources, readSourceSnapshots, restoreVersion, SECRET_FILE_RE } from '../server/sources.js';
+import { casStats } from '../server/cas.js';
 
 const string = {type:'string'};
 const project = {projectId:string};
 const asset = { ...project,assetId:string,stage:{type:'string',enum:stages} };
+const revision = {oneOf:[{type:'integer',minimum:1},{type:'string',pattern:'^v?0*[1-9][0-9]*$'}]};
 const localFile = {type:'object',properties:{path:string,variantLabel:string,rationale:string},
   required:['path'],additionalProperties:false};
 const tool = (name:string,description:string,properties:Record<string,unknown>,required:string[] = []) => ({
@@ -26,6 +28,9 @@ export const tools = [
   tool('restore','Restore project sources and optionally export media. Use dryRun to preview, force to back up and replace dirty files.',
     {...asset,version:{type:'integer',minimum:1},projectRoot:string,outMedia:string,dryRun:{type:'boolean'},force:{type:'boolean'}},
     ['assetId']),
+  tool('diff','Compare source snapshots. Defaults to the previous and latest versions at the current stage.',
+    {...asset,from:revision,to:revision},['assetId']),
+  tool('stats','Report store-wide CAS file counts, bytes saved and restore backup count.',{}),
   tool('get_notes','Read annotations and decisions for one asset, optionally by stage.',asset,['assetId']),
   tool('wait_verdict','Wait for the latest submitted version to receive a decision. Timeout is in seconds.',
     {...asset,timeout:{type:'number',minimum:0,maximum:3600,default:300}},['assetId']),
@@ -35,6 +40,22 @@ export const tools = [
     ['expectedHash','values']),
 ];
 const params = z.object({projectId:identifier.optional(),assetId:identifier.optional(),stage:stageId.optional()});
+export const versionNumber = z.union([z.number(),z.string().regex(/^v?\d+$/).transform(s => Number(s.replace(/^v/,'')))])
+  .pipe(z.number().int().positive().safe());
+const comparison = params.extend({assetId:identifier,from:versionNumber.optional(),to:versionNumber.optional()}).strict();
+
+export function diffSources(store: Store, args: unknown) {
+  const input = comparison.parse(args);
+  const asset = store.detail(input.assetId,input.projectId);
+  const stage = input.stage ?? asset.currentStage;
+  const versions = asset.versions[stage];
+  const toVersion = input.to ?? versions.at(-1)?.version;
+  if (!toVersion) throw new Problem('Version not found',404);
+  const diffs = diffVersionSources(versions,toVersion,input.from);
+  const fromVersion = input.from ?? versions[versions.findIndex(v => v.version === toVersion)-1]?.version ?? null;
+  return {assetId:asset.id,projectId:asset.projectId,stage,fromVersion,toVersion,diffs};
+}
+
 const local = params.extend({
   assetId:identifier,stage:stageId,kind:media.optional(),
   projectRoot:z.string().min(1).optional(),sources:z.array(z.string().min(1)).max(20).optional(),
@@ -106,6 +127,13 @@ async function call(store: Store, name: string, args: Record<string,unknown>, si
       assetId:identifier,version:z.number().int().positive().safe().optional(),projectRoot:z.string().min(1).optional(),
       outMedia:z.string().min(1).optional(),dryRun:z.boolean().optional(),force:z.boolean().optional(),
     }).strict().parse(args));
+    case 'cutdesk_diff': {
+      const {projectId,assetId,stage,diffs} = diffSources(store,args);
+      return {projectId,assetId,stage,diffs};
+    }
+    case 'cutdesk_stats':
+      z.object({}).strict().parse(args);
+      return casStats(store);
     case 'cutdesk_get_notes': return notes(store,params.extend({assetId:identifier}).parse(args));
     case 'cutdesk_wait_verdict': return waitVerdict(store,args,signal);
     case 'cutdesk_tuner_read': return readTuner(store,input.projectId);

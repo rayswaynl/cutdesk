@@ -84,7 +84,8 @@ try {
   const stream = (await get('/api/events')).body.getReader();
   const first = await stream.read();
   assert.match(new TextDecoder().decode(first.value),/connected/);
-  const one = await api(submitPath,sample);
+  const one = await api(submitPath,{...sample,prompt:'Try <script>prompt()</script>',
+    sources:[{path:'demo.js',content:'<script>source()</script>'}]});
   assert.equal(one.version,1);
   assert.match(new TextDecoder().decode((await stream.read()).value),/asset.updated/);
   await stream.cancel();
@@ -165,7 +166,10 @@ try {
 
   const html = await (await get('/api/export/smoke')).text();
   assert.match(html,/&lt;script&gt;unsafe/);
-  assert.doesNotMatch(html,/<script>unsafe/);
+  assert.match(html,/Try &lt;script&gt;prompt\(\)&lt;\/script&gt;/);
+  assert.match(html,/-&lt;script&gt;source\(\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html,/<script>/i);
+  assert.match(html,/default-src 'none'; style-src 'unsafe-inline'/);
   assert.match(html,/application\/json/);
   const out = join(dir,'review.txt');
   cli('export','smoke','--out',out,'--data',dir);
@@ -204,7 +208,7 @@ try {
   try {
     assert.equal((await rpc('initialize',1,{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'smoke',version:'1'}})).serverInfo.name,'cutdesk');
     send('notifications/initialized');
-    assert.equal((await rpc('tools/list',2)).tools.length,8);
+    assert.equal((await rpc('tools/list',2)).tools.length,10);
     const result = await rpc('tools/call',3,{name:'cutdesk_list_assets',arguments:{projectId}});
     assert.ok(JSON.parse(result.content[0].text).assets.some(a => a.id === 'smoke'));
     const submit = (id,args) => rpc('tools/call',id,{name:'cutdesk_submit',arguments:{assetId:'choices',stage:'concept',projectRoot:dir,...args}});
@@ -267,6 +271,28 @@ try {
     assert.equal(response.headers.get('x-cutdesk-sha256'),digest);
     assert.equal(response.headers.get('etag'),'"'+digest+'"');
     assert.equal(await response.text(),'sample');
+    const stats = JSON.parse(cli('stats','--json'));
+    assert.deepEqual(stats,{blobs:1,logicalFiles:2,logicalBytes:12,storedBytes:6,savedBytes:6,backupDirs:0});
+    const diff = JSON.parse(cli('diff','crate','--json'));
+    const {diffs} = await (await app.request('/api/assets/crate/diff?stage=look&version=2')).json();
+    const comparison = {projectId:'default',assetId:'crate',stage:'look',diffs};
+    assert.deepEqual(diff,{...comparison,fromVersion:1,toVersion:2});
+    assert.deepEqual(diffs[0].lines,[{kind:'del',text:'scale = 1'},{kind:'add',text:'scale = 2'}]);
+    assert.match(cli('diff','crate','--stage','look','--from','v001','--to','2'),/\n-scale = 1\n\+scale = 2\n/);
+    const calls = [{name:'cutdesk_diff',arguments:{assetId:'crate',from:1,to:2}},{name:'cutdesk_stats'}];
+    const input = calls.map((params,id) => JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params})+'\n').join('');
+    const replies = execFileSync(process.execPath,[...process.execArgv,resolve('bin/cutdesk.js'),'mcp'],
+      {cwd:dir,input,encoding:'utf8',timeout:6000,windowsHide:true,stdio:'pipe'}).trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(replies.map(r => JSON.parse(r.result.content[0].text)),[comparison,stats]);
+    const card = await (await app.request('/api/export/crate')).text();
+    assert.ok(card.includes('SHA-256 <code>'+digest.slice(0,12)+'</code>'));
+    assert.match(card,/deduped.*<\/strong>/);
+    assert.match(card,/Prompt<\/h3><p>Paint the crate/);
+    assert.match(card,/src\/build\.py<\/code>\s*<small> · SHA-256 <code>[a-f0-9]{12}<\/code> · 10 bytes/);
+    assert.match(card,/-scale = 1<\/span>\s*<span class="add">\+scale = 2/);
+    assert.match(card,/cutdesk restore crate --stage look --version v002 --project default/);
+    pass('CLI and MCP source diffs, CAS savings and reproducible review cards');
+
     const old = join(dataDir,'media','default','crate','look','v001');
     mkdirSync(old,{recursive:true});
     writeFileSync(join(old,'A.png'),'sample');
@@ -287,10 +313,8 @@ try {
     pass('CAS deduplicates identical media, serves verified bytes and reads legacy media');
 
     assert.equal(db.detail('crate').versions.look[1].prompt,'Paint the crate');
-    const {diffs} = await (await app.request('/api/assets/crate/diff?stage=look&version=2')).json();
     assert.equal(diffs[0].fromVersion,1);
     assert.equal(diffs[0].status,'modified');
-    assert.deepEqual(diffs[0].lines,[{kind:'del',text:'scale = 1'},{kind:'add',text:'scale = 2'}]);
     const token = 'sk-proj-'+'x'.repeat(21);
     for (const source of [{path:'.env',content:''},{path:'src/build.py',content:token}]) {
       const refused = await app.request('/api/assets/crate/versions',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -315,6 +339,7 @@ try {
     assert.equal(readFileSync(copy,'utf8'),'old media');
     assert.ok(!existsSync(join(dataDir,'backups')));
     const restored = restore('--force');
+    assert.equal(JSON.parse(cli('stats','--json')).backupDirs,1);
     assert.equal(restored.restoredSources[0].status,'backed_up');
     assert.equal(readFileSync(join(restored.backupDir,'src','build.py'),'utf8'),original);
     assert.equal(readFileSync(join(restored.backupDir,'media','copy.png'),'utf8'),'old media');
@@ -324,7 +349,7 @@ try {
     assert.equal(restore().restoredSources[0].status,'unchanged');
     pass('restore previews dirty files, refuses silent writes and backs up sources and media before replacing them');
   } finally { db.db.close(); }
-  console.log(count+'/12 passed');
+  console.log(count+'/13 passed');
 } finally {
   server.events.close();
   server.closeAllConnections();

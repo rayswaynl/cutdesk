@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, extname, relative, resolve, sep } from 'node:path';
-import { Problem, safePath } from './db.js';
+import { Problem, safePath, type Store } from './db.js';
 
 export function sha256Hex(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex');
@@ -23,12 +23,53 @@ export function verifyBlob(path: string, expectedSha256: string): boolean {
   return lstatSync(path,{throwIfNoEntry:false})?.isFile() === true && hashFile(path) === expectedSha256;
 }
 
+function blobName(digest: string, fileName: string) {
+  const ext = extname(fileName).toLowerCase();
+  return digest + (/^\.[a-z0-9]{1,12}$/.test(ext) ? ext : '');
+}
+
 export function getBlobPath(root: string, sha256: string, fileName: string): string {
   if (!/^[a-f0-9]{64}$/i.test(sha256)) throw new Problem('Invalid SHA-256');
   if (lstatSync(resolve(root),{throwIfNoEntry:false})?.isSymbolicLink()) throw new Problem('Unsafe store root',403);
   const digest = sha256.toLowerCase();
-  const ext = extname(fileName).toLowerCase();
-  return safePath(resolve(root),'cas',digest.slice(0,2),digest + (/^\.[a-z0-9]{1,12}$/.test(ext) ? ext : ''));
+  return safePath(resolve(root),'cas',digest.slice(0,2),blobName(digest,fileName));
+}
+
+function entries(path: string) {
+  return lstatSync(path,{throwIfNoEntry:false})?.isDirectory() ? readdirSync(path,{withFileTypes:true}) : [];
+}
+
+export function casStats(store: Pick<Store,'root'|'db'>) {
+  // Legacy media has no CAS reference. The extension is part of the on-disk blob identity.
+  const refs = new Map<string,number>();
+  let logicalFiles = 0, logicalBytes = 0;
+  const rows = store.db.prepare("SELECT name, json_extract(payload,'$.sha256') AS sha, "+
+    "json_extract(payload,'$.sizeBytes') AS bytes FROM files WHERE json_type(payload,'$.sha256')='text'").all();
+  for (const {name,sha,bytes} of rows) {
+    if (typeof name !== 'string' || typeof sha !== 'string' || typeof bytes !== 'number') continue;
+    const key = blobName(sha.toLowerCase(),name);
+    refs.set(key,(refs.get(key) ?? 0)+bytes);
+    logicalFiles++;
+    logicalBytes += bytes;
+  }
+  let blobs = 0, storedBytes = 0, referencedBytes = 0;
+  const cas = resolve(store.root,'cas');
+  for (const shard of entries(cas)) {
+    if (!shard.isDirectory() || !/^[a-f0-9]{2}$/.test(shard.name)) continue;
+    const folder = resolve(cas,shard.name);
+    for (const file of entries(folder)) {
+      if (!file.isFile() || !file.name.startsWith(shard.name) || !/^[a-f0-9]{64}(?:\.[a-z0-9]{1,12})?$/.test(file.name)) continue;
+      const stat = lstatSync(resolve(folder,file.name),{throwIfNoEntry:false});
+      if (!stat?.isFile()) continue;
+      blobs++;
+      storedBytes += stat.size;
+      referencedBytes += refs.get(file.name) ?? 0;
+    }
+  }
+  // Missing blobs are not savings. Unreferenced blobs still occupy space.
+  const savedBytes = Math.max(0,referencedBytes-storedBytes);
+  const backupDirs = entries(resolve(store.root,'backups')).filter(entry => entry.isDirectory()).length;
+  return {blobs,logicalFiles,logicalBytes,storedBytes,savedBytes,backupDirs};
 }
 
 export function putBlob(root: string, data: Buffer, fileName: string) {

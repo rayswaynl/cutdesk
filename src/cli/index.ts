@@ -14,6 +14,8 @@ const help = `Cutdesk · Local review workspace
               [--note <text>] [--author <name>] [--variant <label>] [--rationale <text>]
               [--kind <model|video|audio|image|web|tuner|doc>] [--source <path>]... [--prompt <text>]
   cutdesk restore <asset> [--stage <stage>] [--version v002|2] [--out-media <path>] [--dry-run] [--force]
+  cutdesk diff <asset> [--stage <stage>] [--from v001|1] [--to v002|2] [--json]
+  cutdesk stats [--json]
   cutdesk notes [--asset <id>] [--stage <stage>] [--json]
   cutdesk wait --asset <id> [--stage <stage>] [--timeout 300]
   cutdesk export <assetId> [--out review-card.html]
@@ -24,6 +26,7 @@ const help = `Cutdesk · Local review workspace
   Options   --data .cutdesk   --fixtures fixtures   --project <id>   --help
   Repeat --variant and --rationale in file order. Repeat --allow-host or separate hosts with commas.
   Restore defaults to the current stage and latest version. --force backs up changed files first.
+  Diff compares the previous and latest sources at the current stage. Stats covers the entire CAS.
   Supplied paths are relative to the current working directory. Timeouts use seconds.`;
 
 function openBrowser(url: string) {
@@ -90,7 +93,7 @@ async function main() {
     help:{...flag,short:'h'},port:str,host:str,data:str,fixtures:str,demo:flag,open:flag,project:str,
     asset:str,stage:str,name:str,note:str,author:str,kind:str,variant:many,rationale:many,'allow-host':many,
     json:flag,timeout:str,out:str,dir:str,'agents-md':flag,source:many,prompt:str,
-    version:str,'out-media':str,'dry-run':flag,force:flag,
+    version:str,from:str,to:str,'out-media':str,'dry-run':flag,force:flag,
   }});
   if (v.help || !command || command === 'help') return console.log(help);
   const [major,minor] = process.versions.node.split('.').map(Number);
@@ -134,12 +137,34 @@ async function main() {
       fixtures:existsSync(resolve(fixturesPath(v.fixtures),'tuner.spec.json'))},null,2));
     return;
   }
-  if (!['add','restore','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
-  const {openStore} = await import('../server/seed.js');
-  const {runMcp,notes,submitFiles,waitVerdict} = await import('../mcp/server.js');
-  if (command === 'restore' && !existsSync(resolve(v.data ?? '.cutdesk','cutdesk.sqlite')))
+  if (!['add','restore','diff','stats','notes','wait','export','mcp'].includes(command)) throw Error('Unknown command. Run cutdesk --help.');
+  const data = resolve(v.data ?? '.cutdesk');
+  if (['restore','diff','stats'].includes(command) && !existsSync(resolve(data,'cutdesk.sqlite')))
     throw Error('Cutdesk store not found. Check the project directory or --data.');
-  const store = openStore(command === 'restore' ? {dataDir:v.data} : opts);
+  if (command === 'stats') {
+    if (files.length) throw Error('cutdesk stats takes no positional arguments.');
+    const {DatabaseSync} = await import('node:sqlite');
+    const {safePath} = await import('../server/db.js');
+    const {casStats} = await import('../server/cas.js');
+    const root = realpathSync(data);
+    const db = new DatabaseSync(safePath(root,'cutdesk.sqlite'),{readOnly:true});
+    try {
+      const stats = casStats({root,db});
+      if (v.json) console.log(JSON.stringify(stats,null,2));
+      else console.log([
+        'CAS blobs       '+stats.blobs,
+        'Logical files   '+stats.logicalFiles,
+        'Logical bytes   '+stats.logicalBytes,
+        'Stored bytes    '+stats.storedBytes,
+        'Saved bytes     '+stats.savedBytes,
+        'Backup folders  '+stats.backupDirs,
+      ].join('\n'));
+    } finally { db.close(); }
+    return;
+  }
+  const {openStore} = await import('../server/seed.js');
+  const {runMcp,notes,submitFiles,waitVerdict,diffSources,versionNumber} = await import('../mcp/server.js');
+  const store = openStore(command === 'restore' || command === 'diff' ? {dataDir:v.data} : opts);
   if (command === 'mcp') return runMcp(store);
   const args = {projectId:v.project,assetId:v.asset,stage:v.stage};
   try {
@@ -157,11 +182,24 @@ async function main() {
         if (files.length !== 1) throw Error('Provide one asset id.');
         const {stageId} = await import('../server/db.js');
         const {restoreVersion} = await import('../server/sources.js');
-        const version = z.string().regex(/^v?\d+$/).transform(s => Number(s.replace(/^v/,'')))
-          .pipe(z.number().int().positive().safe()).optional().parse(v.version);
+        const version = versionNumber.optional().parse(v.version);
         const result = restoreVersion(store,{projectId:v.project,assetId:files[0],stage:stageId.optional().parse(v.stage),
           version,outMedia:v['out-media'],dryRun:v['dry-run'],force:v.force});
         console.log(JSON.stringify(result,null,2));
+        break;
+      }
+      case 'diff': {
+        if (files.length !== 1) throw Error('Provide one asset id.');
+        const result = diffSources(store,{...args,assetId:files[0],from:v.from,to:v.to});
+        if (v.json) return console.log(JSON.stringify(result,null,2));
+        const changed = result.diffs.filter(d => d.status !== 'unchanged');
+        if (!changed.length) return console.log('No source changes.');
+        const prefix = {add:'+',del:'-',context:' '};
+        for (const diff of changed) {
+          console.log('--- '+(diff.status === 'added' ? '/dev/null' : 'v'+diff.fromVersion+'/'+diff.path));
+          console.log('+++ '+(diff.status === 'removed' ? '/dev/null' : 'v'+diff.toVersion+'/'+diff.path));
+          for (const line of diff.lines) console.log(prefix[line.kind]+line.text);
+        }
         break;
       }
       case 'notes': {
