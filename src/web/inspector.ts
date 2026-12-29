@@ -9,6 +9,7 @@ import { versionTag, type NumberedNote } from './viewers/common';
 import { statusLabel } from './queue';
 
 interface InspectorActions {
+  extra: HTMLElement;
   jump(note: Annotation): void;
   resolve(note: Annotation): void;
   remove(note: Annotation): void;
@@ -163,6 +164,7 @@ export function renderInspector(el: HTMLElement, picked: Selection | null, actio
 
   repaint(
     el,
+    actions.extra,
     h('div', { class: 'panel-tabs' }, tab('notes', t('panel.notes'), open), tab('details', t('panel.details'))),
     h(
       'section',

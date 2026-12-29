@@ -42,6 +42,7 @@ export interface ViewerContext {
 
 export interface Viewer {
   el: HTMLElement;
+  inspector?: HTMLElement;
   update(ctx: ViewerContext): void;
   /** Bring a note into view after it was chosen in the list. */
   focus?(note: Annotation): void;

@@ -1,0 +1,66 @@
+.viewer:has(.video-tools) { overflow-y:auto }
+.video-tools { grid-template-columns:minmax(0,1fr); gap:6px; padding-block:8px }
+.cut-tools,.beat-import,.beat-tools,.beat-legend,.mix-heading,.mix-readout,.mix-sources>div {
+  display:flex;align-items:center;gap:7px
+}
+.cut-tools,.beat-import,.beat-tools { flex-wrap:wrap }
+.beat-import { flex:1 1 190px }
+.beat-message { flex:1 1 90px; color:var(--text-2); overflow-wrap:anywhere; font-size:12px }
+.beat-message { display:flex;align-items:center;gap:6px;flex:1 1 98px }
+.beat-message:empty {display:none}
+.beat-message span:last-child {white-space:nowrap;flex:none}
+.beat-name {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stage-video:has(.seam-edges:not([hidden])) .stage-corner {visibility:hidden}
+.stage-video:has(.seam-edges:not([hidden])) .video-panes:not(.seam-edges) {visibility:hidden}
+.video-tools select,.mix-panel .btn,.video-tools .cut-tools .btn,.video-tools .beat-tools .btn {
+  min-height:32px;height:32px;padding:0 9px;border-radius:6px;font-size:12px;font-weight:600
+}
+.video-tools select { color:var(--text);background:var(--surface-2);border:1px solid var(--border);max-width:100%;cursor:pointer }
+.cut-tools>select { width:142px }
+.beat-import select {flex:1 1 140px;max-width:205px}
+.beat-tools { gap:5px }
+.beat-legend { flex:1;gap:10px;font:600 11px var(--mono);text-transform:uppercase }
+.beat-legend span:before { content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px }
+[data-theme=light] .beat-legend span { filter:brightness(.52) }
+.video-tools .beat-tools .btn { font-size:19px;min-width:32px }
+.beat-strip { position:relative;height:66px;background:#0a111a;overflow:hidden;border-radius:5px;cursor:crosshair;touch-action:none }
+.beat-strip canvas { width:100%;height:100%;display:block }
+.beat-playhead { position:absolute;top:0;bottom:0;width:2px;background:#f4ffce;pointer-events:none;box-shadow:0 0 5px #000 }
+.video-tools:has(.beat-strip:not([hidden])) .timeline:not(:has(.scrub-markers>*)){ padding-top:0 }
+.video-tools:has(.beat-strip:not([hidden])) .scrub:not(:has(.video-wave:not([hidden]))) {height:16px}
+.video-tools:has(.beat-strip:not([hidden])) .scrub-rail {top:5px;bottom:5px}
+.safe-overlay {position:absolute;overflow:hidden;pointer-events:none;z-index:1}
+.safe-crop {position:absolute;border:1px solid #d5ff78;box-shadow:0 0 0 3000px #050913a6}
+.safe-crop i {position:absolute;inset:5%;border:1px dashed #ffffffe0;box-shadow:0 0 0 1px #0003}
+.seam-edges { z-index:5; background:var(--stage-2) }
+.seam-edges .pane-tag {z-index:2;left:8px;top:8px;color:white;background:#131c28e6}
+.mix-panel {padding:14px 16px;border-bottom:1px solid var(--border);display:grid;gap:9px}
+.mix-heading,.mix-readout {justify-content:space-between}
+.mix-panel small {font-size:11.5px;color:var(--muted)}
+.mix-readout small,.mix-delta {flex:none}
+.mix-delta {font-size:16px;font-weight:650}
+.mix-badge {font-size:11px;letter-spacing:.015em;color:var(--text-2)}
+.mix-badge[data-state=clean] {color:var(--accent-text)}
+.mix-badge[data-state=loud] {color:var(--rose)}
+.mix-badge[data-state=near] {color:var(--amber)}
+.mix-scale {position:relative;height:5px;border-radius:6px;background:linear-gradient(to right,#93cf4c 45%,#ffc568 45% 55%,#ed6f79 55%)}
+.mix-scale i {position:absolute;top:-3px;height:11px;width:3px;background:var(--text);box-shadow:0 0 0 1px var(--bg)}
+.mix-sources {display:grid;gap:5px}
+.mix-sources span {flex:1;font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mix-sources .btn:first-child {min-width:82px}
+.mix-sources .btn:last-child,.beat-import .btn:last-child {min-width:28px;padding:0 5px}
+@container(max-width:620px){
+  .beat-import {flex-basis:100%}
+  .beat-name {display:none}
+  .cut-tools>select {flex:1}
+  .beat-legend {gap:6px;font-size:10px}
+  .beat-tools select {width:102px}
+  .beat-strip {height:54px}
+}
+@media(max-width:760px){
+  .viewer:has(.video-tools){overflow:visible}
+  .video-tools .cut-tools .btn,.video-tools select {height:36px}
+  .beat-tools {gap:4px}
+  .beat-legend span:before {margin-right:3px}
+  .beat-import select {max-width:100%}
+}

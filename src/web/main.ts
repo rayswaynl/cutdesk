@@ -50,6 +50,7 @@ const center = h('main', { class: 'center' });
 const rail = h('nav', { class: 'rail' });
 const head = h('div', { class: 'asset-head' });
 const viewerHost = h('div', { class: 'viewer-host' });
+const viewerDetails = h('div', {class:'viewer-details'});
 const inspector = h('aside', { class: 'inspector' });
 const work = h('div', { class: 'work' }, center, inspector);
 const noteBar = createNoteBar({ save: saveNote, cancel: cancelNote, resolve: (note) => void toggleResolved(note) });
@@ -285,6 +286,7 @@ function paintViewer(picked: Selection | null): void {
       if (viewerKey !== key || !now) return;
       viewer = createViewer(context(now));
       viewerHost.replaceChildren(viewer.el);
+      if (viewer.inspector) viewerDetails.replaceChildren(viewer.inspector);
     },
     () => {
       if (viewerKey !== key) return;
@@ -296,6 +298,7 @@ function paintViewer(picked: Selection | null): void {
 
 function closeViewer(): void {
   viewer?.dispose();
+  viewerDetails.replaceChildren();
   viewer = null;
   viewerKey = '';
   viewerHost.replaceChildren();
@@ -326,6 +329,7 @@ function sync(): void {
   if (!picked) viewerHost.replaceChildren(emptyState());
   noteBar.update(picked);
   renderInspector(inspector, picked, {
+    extra: viewerDetails,
     jump: jumpTo,
     resolve: (note) => void toggleResolved(note),
     remove: (note) => void removeNote(note),

@@ -117,6 +117,16 @@ Attached scripts and prompts are saved as readable text, so leave out files that
 
 ---
 
+## Check a cut against the beat
+
+Open a video and choose **Import stems** for a 30 fps envelope JSON. For a `bank.json` index, choose **Bank folder** and select the directory containing the index and its referenced curves. Pick a track, then choose downbeats or a single stem. Click the colored lane or use **[** and **]** to jump between markers. The video scrubber snaps within 100 ms. Hold **Alt** to scrub freely. Press **P** to pin the current frame.
+
+Cutdesk reads kick, snare and bass curves from the JSON root, `envelopes`, `stems` or `lanes`. It prefers `onset_samples` with `sample_rate` or `onsets` in frames, and estimates attacks otherwise. Downbeats use `bar_frames`, the beat grid or a steady BPM starting at frame zero. Use authored bar markers for pickup notes or tempo changes. A beat lands on the nearest available video frame.
+
+For the **Ambience / music** meter, choose two aligned audio files with their mix gains already applied, or include linear `music_rms` and `ambience_rms` arrays at 30 fps. The meter compares the last 400 ms at the playhead. The target is −22 dB or quieter relative to music. Above −18 dB the meter warns that ambience is too loud. Missing levels and silent music have no rating. The reference files stay in the browser and do not change playback.
+
+Choose **Safe zones** to preview a centered 4:5, 9:16 or 16:9 crop. The dashed line marks a 5% inset on each side. **Seam A/B** shows the last and first frames of the selected cut. **Play seam** plays the last two seconds through the first two, or half the clip on each side for clips shorter than four seconds. Use **A/B Compare** to check two versions together.
+
 ## Review a batch of videos
 
 Give each episode a separate asset ID. Open **Matrix** in the project header to see the first video from each asset's latest version at its current stage. Choose a stage to compare only takes submitted there. Variant rounds stay in the regular reviewer.

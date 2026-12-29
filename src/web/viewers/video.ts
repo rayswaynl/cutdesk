@@ -1,3 +1,6 @@
+import { beatLane } from './beat-lane';
+import { preview } from './seam';
+import './beat-tools.css';
 import { levels } from '../../shared/timing';
 import { clamp, cssVar, h, icon, safeUrl, timecode } from '../dom';
 import { t } from '../i18n';
@@ -49,6 +52,8 @@ export function createViewer(initial: ViewerContext): Viewer {
   frame.stage.append(panes);
 
   const duration = () => (Number.isFinite(main.video.duration) && main.video.duration) || ctx.take.file.durationSec || 0;
+  const seam = preview(frame.stage,main.video,other.video,()=>fps);
+  const beats = beatLane(duration,()=>fps,time=>{main.video.pause();seek(time);});
   const frameAt = (time: number, length = duration()) => {
     const index = Math.floor(Math.max(0, time) * fps + 1e-7);
     return length ? Math.min(index, Math.max(0, Math.ceil(length * fps - 1e-6) - 1)) : index;
@@ -63,6 +68,7 @@ export function createViewer(initial: ViewerContext): Viewer {
   const timeNow = () => frameNow() / fps;
   function pinFrame(time = main.video.currentTime): void {
     if (ctx.locked || !duration()) return;
+    if (seam.comparing) return ctx.toast('Close Seam A/B to pin the playhead.');
     main.video.pause();
     const frame = frameAt(time);
     seek(frame / fps);
@@ -113,7 +119,10 @@ export function createViewer(initial: ViewerContext): Viewer {
     { icon: 'sound', iconOnly: true },
   );
   frame.tools.classList.add('tools-stacked');
+  frame.tools.classList.add('video-tools');
   frame.tools.append(
+    h('div',{class:'cut-tools'},beats.row,seam.format,seam.compare,seam.play),
+    beats.tools,beats.strip,
     h('div', { class: 'timeline' }, track, markers),
     h(
       'div',
@@ -152,6 +161,7 @@ export function createViewer(initial: ViewerContext): Viewer {
 
   function positionFollower(time: number): void {
     if (!rival || !other.video.readyState) return;
+    time = seam.followerTime(time);
     const length = other.video.duration;
     // A shorter take holds its last frame while the longer one continues.
     const target = length && time >= length ? center(length, length) : time;
@@ -159,6 +169,7 @@ export function createViewer(initial: ViewerContext): Viewer {
   }
 
   function seek(time: number): void {
+    seam.reset();
     const target = center(time);
     pendingSeek = main.video.readyState ? null : time;
     main.video.currentTime = target;
@@ -183,6 +194,8 @@ export function createViewer(initial: ViewerContext): Viewer {
     const rect = containRect(clientWidth, clientHeight, main.video.videoWidth || file.width || 16, main.video.videoHeight || file.height || 9);
     Object.assign(pins.el.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
     drawWave();
+    beats.draw();
+    seam.layout();
     paint();
   }
 
@@ -238,12 +251,13 @@ export function createViewer(initial: ViewerContext): Viewer {
     const at = total ? clamp(now / total, 0, 1) : 0;
     played.style.width = head.style.left = `${at * 100}%`;
     clock.textContent = timecode(timeNow());
+    beats.paint(now);
     const index = frameNow();
     main.tag.textContent = `${versionTag(ctx.take.version.version)} · ${formatFrame(index / fps, fps)}`;
     if (rival) {
       const follower = frameAt(other.video.currentTime, other.video.duration);
       other.tag.textContent = `${versionTag(rival.version.version)} · ${formatFrame(follower / fps, fps)}`;
-      const drift = Math.abs(index - follower);
+      const drift = Math.abs(frameAt(seam.followerTime(now),other.video.duration) - follower);
       chip.textContent = t('video.drift', { n: drift });
       chip.title = drift ? chip.textContent : t('video.synced');
       chip.classList.toggle('is-drift', drift > 0);
@@ -261,9 +275,10 @@ export function createViewer(initial: ViewerContext): Viewer {
   function tick(): void {
     cancelTick = null;
     if (disposed || main.video.paused) return;
+    seam.advance();
     paint();
     const now = main.video.currentTime;
-    if (rival && !other.video.seeking && now < other.video.duration && Math.abs(other.video.currentTime - now) > 0.5 / fps) {
+    if (rival && !other.video.seeking && seam.followerTime(now) < other.video.duration && Math.abs(other.video.currentTime - seam.followerTime(now)) > 0.5 / fps) {
       positionFollower(now);
     }
     if (typeof main.video.requestVideoFrameCallback === 'function') {
@@ -282,6 +297,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     const resume = !main.video.paused && !main.video.ended;
     target.url = url;
     if (target === main) {
+      seam.reset();
       pendingSeek = null;
       probe.hidden = true;
       frame.message('busy', t('viewer.loading', { file: take.file.name }));
@@ -305,7 +321,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     const { currentTime, paused, ended } = main.video;
     other.video.playbackRate = Number(speed);
     positionFollower(currentTime);
-    if (!paused && !ended && currentTime < other.video.duration) other.video.play().catch(() => {});
+    if (!paused && !ended && seam.followerTime(currentTime) < other.video.duration) other.video.play().catch(() => {});
     else other.video.pause();
   }
 
@@ -379,7 +395,7 @@ export function createViewer(initial: ViewerContext): Viewer {
     if (main.url) frame.message('error', t('viewer.failed', { file: ctx.take.file.name }), ctx.take.file);
   });
   pins.el.addEventListener('click', (event) => {
-    if (ctx.locked) return;
+    if (ctx.locked || seam.comparing) return;
     main.video.pause();
     const box = pins.el.getBoundingClientRect();
     ctx.startNote({
@@ -392,7 +408,8 @@ export function createViewer(initial: ViewerContext): Viewer {
   function scrub(event: PointerEvent, seeking: boolean): void {
     const box = track.getBoundingClientRect();
     const x = clamp(event.clientX - box.left, 0, box.width);
-    const time = x / box.width * duration();
+    const raw = x / box.width * duration();
+    const time = event.altKey ? raw : beats.target(raw);
     const start = frameAt(time) / fps;
     probe.textContent = `${timecode(start)} · ${formatFrame(start, fps)}`;
     probe.hidden = false;
@@ -412,8 +429,9 @@ export function createViewer(initial: ViewerContext): Viewer {
   track.addEventListener('pointerup', (event) => {
     if (event.pointerType === 'touch') probe.hidden = true;
     if (event.shiftKey && track.hasPointerCapture(event.pointerId)) {
-      const box = track.getBoundingClientRect();
-      if (box.width) pinFrame(clamp((event.clientX - box.left) / box.width, 0, 1) * duration());
+      scrub(event,true);
+      probe.hidden = true;
+      pinFrame();
     }
   });
   const observer = new ResizeObserver(layout);
@@ -423,12 +441,14 @@ export function createViewer(initial: ViewerContext): Viewer {
 
   return {
     el: frame.el,
+    inspector: beats.inspector,
     update(next) {
       ctx = next;
       sync();
     },
     focus,
     key(event) {
+      if(beats.key(event.key)) return true;
       const action = { p: () => pinFrame(), ' ': toggle, ArrowLeft: () => step(-1), ArrowRight: () => step(1), r: () => seek(0) }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
       action?.();
       return Boolean(action);
@@ -438,7 +458,9 @@ export function createViewer(initial: ViewerContext): Viewer {
       cancelTick?.();
       waveRequest?.abort();
       waveform = null;
-    waveCache = null;
+      waveCache = null;
+      seam.reset();
+      beats.dispose();
       observer.disconnect();
       for (const pane of [main, other]) {
         pane.url = '';

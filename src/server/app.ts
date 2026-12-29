@@ -16,7 +16,7 @@ import { overlayCss, overlayScript } from './overlay.js';
 import { fixturesPath, openStore, PKG_ROOT, type StoreOptions } from './seed.js';
 import { applyTuner, readTuner } from './tuner.js';
 
-export const version = '2.6.0-alpha.1';
+export const version = '2.7.0-alpha.1';
 const versionQuery = z.string().regex(/^v?\d+$/).transform(s => Number(s.replace(/^v/,'')))
   .pipe(z.number().int().positive().safe()).optional();
 export interface ServerOptions extends StoreOptions { port?: number; host?: string; allowHosts?: string[] }
