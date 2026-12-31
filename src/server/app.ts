@@ -163,7 +163,7 @@ export function createApp(store: Store, options: ServerOptions = {}, events = ne
     return c.json({annotation:store.annotate(body,file)},201);
   });
   app.patch('/api/annotations/:id',async c => {
-    const patch = z.record(z.unknown()).parse(await c.req.json());
+    const patch = z.record(z.string(),z.unknown()).parse(await c.req.json());
     return c.json({annotation:store.editAnnotation(c.req.param('id'),patch)});
   });
   app.delete('/api/annotations/:id',c => {

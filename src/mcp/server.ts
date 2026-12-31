@@ -188,7 +188,7 @@ async function call(store: Store, name: string, args: Record<string,unknown>, si
 }
 
 const rpcId = z.union([z.number(),z.string()]);
-const request = z.object({jsonrpc:z.literal('2.0'),id:rpcId.optional(),method:z.string(),params:z.record(z.unknown()).optional()});
+const request = z.object({jsonrpc:z.literal('2.0'),id:rpcId.optional(),method:z.string(),params:z.record(z.string(),z.unknown()).optional()});
 const protocols = ['2025-11-25','2025-06-18','2025-03-26','2024-11-05'];
 export function runMcp(store: Store) {
   const pending = new Map<string | number,AbortController>();
@@ -215,7 +215,7 @@ export function runMcp(store: Store) {
       case 'ping': return reply({});
       case 'tools/list': return reply({tools});
       case 'tools/call': {
-        const invocation = z.object({name:z.string(),arguments:z.record(z.unknown()).default({})}).safeParse(params);
+        const invocation = z.object({name:z.string(),arguments:z.record(z.string(),z.unknown()).default({})}).safeParse(params);
         if (!invocation.success || (invocation.data.name !== 'cutdesk_add' && !tools.some(t => t.name === invocation.data.name)))
           return error(id,-32602,'Invalid tool name or arguments');
         const controller = new AbortController();

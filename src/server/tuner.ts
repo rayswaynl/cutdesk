@@ -15,7 +15,7 @@ const specSchema = z.object({
   })).min(1),
 });
 const update = z.object({
-  projectId: identifier.optional(), author, expectedHash:z.string().min(1), values:z.record(scalar),
+  projectId: identifier.optional(), author, expectedHash:z.string().min(1), values:z.record(z.string(),scalar),
 });
 const hash = (data: string) => createHash('sha256').update(data).digest('hex');
 type Span = { start:number; end:number; value:number | boolean };

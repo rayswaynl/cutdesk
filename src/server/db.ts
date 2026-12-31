@@ -63,7 +63,7 @@ export const submission = z.object({
   projectId: identifier.optional(), assetId: identifier, stage: stageId, name: z.string().trim().min(1).max(200).optional(),
   kind: media.optional(), route: z.enum(['asset','video','audio','web','tuner','variants']).optional(),
   description: z.string().max(5000).optional(), author: author.default('Agent'), note: z.string().max(10000).default(''),
-  meta: z.record(z.union([z.string(),z.number().finite(),z.boolean()])).optional(),
+  meta: z.record(z.string(),z.union([z.string(),z.number().finite(),z.boolean()])).optional(),
   prompt: z.string().max(10000).optional(),
   sources: z.array(sourceEntrySchema).max(20).optional(),
   files: z.array(upload).min(1).max(100),

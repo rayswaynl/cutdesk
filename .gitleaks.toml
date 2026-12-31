@@ -8,3 +8,9 @@ id = "cutdesk-no-absolute-home-paths"
 description = "Prevent local absolute home directories from entering the public repository"
 regex = '''(?i)([A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+)'''
 tags = ["privacy", "path"]
+
+[[rules]]
+id = "discord-bot-token"
+description = "Discord bot token"
+regex = '''[MNO][A-Za-z\d_-]{23,25}\.[\w-]{6}\.[\w-]{27,38}'''
+keywords = ["."]
